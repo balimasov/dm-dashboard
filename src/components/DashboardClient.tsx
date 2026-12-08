@@ -549,10 +549,14 @@ export function DashboardClient({
     }));
   }
 
-  // A hidden character/creature still syncs and still counts everywhere
-  // else (Inventory, Settings' roster count...) — `hidden` only controls
-  // whether it shows up in the Party/Companions/Enemies/NPCs rows below and
-  // in `RemindersPanel`, not whether the app keeps tracking it.
+  // A hidden character/creature still syncs and still counts in the
+  // Settings roster count — `hidden` controls whether it shows up in every
+  // dashboard section that lists characters (Party row, Party Toolkit,
+  // Inventory, `RemindersPanel`/`RemindersFab`) and the creature rows, not
+  // whether the app keeps tracking it. Any new section listing characters
+  // must take `visibleCharacters`, not `characters`. The creature sections
+  // below are the one exception: they get the full `characters` list only to
+  // look up a creature's *owner* for its badge, not to list characters.
   const visibleCharacters = characters.filter((c) => !c.hidden);
 
   function handlePartyDragEnd(event: DragEndEvent) {
@@ -850,8 +854,8 @@ export function DashboardClient({
         >
           <div className="px-3 space-y-4">
             <p className={MUTED_BODY_CLS}>Items and gold shared across the whole party.</p>
-            <CoinsPanel characters={characters} />
-            <InventoryOverview characters={characters} />
+            <CoinsPanel characters={visibleCharacters} />
+            <InventoryOverview characters={visibleCharacters} />
           </div>
         </CollapsibleSection>
       </div>
