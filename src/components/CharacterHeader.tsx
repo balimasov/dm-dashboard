@@ -14,6 +14,7 @@ export function CharacterHeader({
   character,
   onClick,
   dragHandleProps,
+  className,
 }: {
   character: Character;
   onClick?: () => void;
@@ -28,11 +29,13 @@ export function CharacterHeader({
    * (set by the caller on the outer card, not here).
    */
   dragHandleProps?: Record<string, unknown>;
+  /** Appended to the header's own wrapper — `CharacterCard` uses it to put the header in the first grid row. */
+  className?: string;
 }) {
   const c = character;
   const syncIssue = characterSyncIssue(c);
   return (
-    <ClickableCardHeader onClick={onClick} dragHandleProps={dragHandleProps}>
+    <ClickableCardHeader onClick={onClick} dragHandleProps={dragHandleProps} className={className}>
       <div className="relative shrink-0">
         {/* Zoomable only when this header isn't itself the click target
             (no `onClick` means `ClickableCardHeader` renders a plain `div`,

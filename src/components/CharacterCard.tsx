@@ -50,7 +50,15 @@ export function CharacterCard({
     <div
       ref={setNodeRef}
       style={style}
-      className={`relative flex flex-col gap-3.5 p-3.5 ${ENTITY_CARD_BASE_CLS} ${
+      // A subgrid item spanning all 8 rows of the Party row's grid (see
+      // `DashboardClient`): every block below lives in a row it shares with
+      // the same block of every other card, so the cards come out equally
+      // tall and their blocks line up. `grid-cols-1` pins the single column
+      // to the card's own width — without it the implicit column grows to
+      // the widest unwrapped content (a long name) and the card overflows
+      // its neighbor. Block spacing is a top margin per block (the
+      // `mt-3.5` on each slot), not a grid `gap` — see `ROW_SLOT`.
+      className={`relative grid grid-cols-1 grid-rows-subgrid row-span-8 p-3.5 ${ENTITY_CARD_BASE_CLS} ${
         isDragging
           ? "z-20 border-sky-500 bg-slate-900/60 shadow-2xl shadow-black/40"
           : c.concentrating
@@ -72,14 +80,19 @@ export function CharacterCard({
           both at once, confirmed redundant against a real screenshot: the
           old amber "Not synced"/error text sat right next to the new pill
           saying the same thing). */}
-      <CharacterHeader character={c} onClick={() => setDetailsOpen(true)} dragHandleProps={dragHandleProps} />
+      <CharacterHeader
+        character={c}
+        onClick={() => setDetailsOpen(true)}
+        dragHandleProps={dragHandleProps}
+        className="row-start-1"
+      />
 
       {/* Reminder/AI/kebab — one bordered toolbar instead of a bare flex
           row (the row used to read as controls scattered in a spot, not a
           panel). No internal dividers — reminder/AI stay their established
           pill look, the kebab its own icon button, grouped only by the
           shared border/background. */}
-      <div className={TOOLBAR_ROW_CLS}>
+      <div className={`${TOOLBAR_ROW_CLS} row-start-2 mt-3.5`}>
         <AskAiPill onClick={() => setAiOpen(true)} />
         <SyncStatusChip
           dndBeyondUrl={c.dndBeyondUrl}
@@ -126,7 +139,7 @@ export function CharacterCard({
         </div>
       </div>
 
-      <CharacterStatBlock character={c} compact alwaysShowSenses showAllSkills={false} />
+      <CharacterStatBlock character={c} compact alwaysShowSenses showAllSkills={false} alignedRows />
 
       {detailsOpen && (
         <CharacterDetailsModal

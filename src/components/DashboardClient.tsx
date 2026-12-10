@@ -934,18 +934,25 @@ export function DashboardClient({
             //   block's header again.
             <DndContext id="party-dnd" sensors={sensors} collisionDetection={closestCenter} onDragEnd={handlePartyDragEnd}>
               <SortableContext items={visibleCharacters.map((c) => c.id)} strategy={horizontalListSortingStrategy}>
-                <div className="scrollbar-themed -mx-4 -mb-6 -mt-8 flex gap-4 overflow-x-auto px-7 pb-8 pt-12">
+                {/* One grid, 8 rows (header, toolbar, HP, Senses, Ability Scores,
+                    Defenses, Skills, Resources), one 300px column per card:
+                    each `CharacterCard` is a subgrid item spanning every row,
+                    so a block takes the height of that block's tallest card
+                    and every card ends up the same height. No wrapper div
+                    per card any more — the card itself has to be the grid
+                    item (and the dnd-kit sortable node) for subgrid to work.
+                    Rows no card fills collapse to nothing, see `ROW_SLOT`. */}
+                <div className="scrollbar-themed -mx-4 -mb-6 -mt-8 grid auto-cols-[300px] grid-flow-col grid-rows-[repeat(8,auto)] gap-x-4 overflow-x-auto px-7 pb-8 pt-12">
                   {visibleCharacters.map((character) => (
-                    <div key={character.id} className="w-[300px] shrink-0">
-                      <CharacterCard
-                        character={character}
-                        onRemove={removeCharacter}
-                        onUpdate={updateCharacter}
-                        dragEnabled={dragEnabled}
-                        customConditionLibrary={customConditionLibrary}
-                        onCustomConditionLibraryChange={updateCustomConditionLibrary}
-                      />
-                    </div>
+                    <CharacterCard
+                      key={character.id}
+                      character={character}
+                      onRemove={removeCharacter}
+                      onUpdate={updateCharacter}
+                      dragEnabled={dragEnabled}
+                      customConditionLibrary={customConditionLibrary}
+                      onCustomConditionLibraryChange={updateCustomConditionLibrary}
+                    />
                   ))}
                 </div>
               </SortableContext>

@@ -12,6 +12,7 @@ import { ReactNode } from "react";
 export function ClickableCardHeader({
   onClick,
   dragHandleProps,
+  className = "",
   children,
 }: {
   onClick?: () => void;
@@ -21,10 +22,12 @@ export function ClickableCardHeader({
    * quick tap still fires `onClick` as before.
    */
   dragHandleProps?: Record<string, unknown>;
+  /** Appends extra utilities (e.g. a grid-row slot) to whichever element renders. */
+  className?: string;
   children: ReactNode;
 }) {
   if (!onClick) {
-    return <div className="flex items-start gap-3">{children}</div>;
+    return <div className={`flex items-start gap-3 ${className}`.trim()}>{children}</div>;
   }
 
   return (
@@ -32,7 +35,7 @@ export function ClickableCardHeader({
       type="button"
       onClick={onClick}
       {...dragHandleProps}
-      className="group -m-2 flex items-start gap-3 rounded-lg p-2 text-left transition hover:bg-slate-800/50 active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+      className={`group -m-2 flex items-start gap-3 rounded-lg p-2 text-left transition hover:bg-slate-800/50 active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${className}`.trim()}
     >
       {children}
     </button>

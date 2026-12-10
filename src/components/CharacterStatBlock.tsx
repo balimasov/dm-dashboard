@@ -3,6 +3,7 @@
 import { Character, SKILL_ABBR, SkillName, SkillProficiency, SKILL_LABELS, STAT_ORDER } from "@/lib/types";
 import { abilityModifier, proficiencyBonus, savingThrowBonus, skillBonus } from "@/lib/characterMath";
 import { formatModifier } from "@/lib/format";
+import { CARD_MAX_DEFENSE_LINES, CARD_MAX_SKILL_ROWS } from "@/lib/cardClamp";
 import { ReactNode } from "react";
 import { SkillPanel } from "./SkillPanel";
 import { averageOverallPercent, ResourceTrackerBar } from "./ResourceMeter";
@@ -18,6 +19,7 @@ import {
 } from "./ui/combatStatHints";
 import { AbilityScoreBox } from "./ui/AbilityScoreBox";
 import { AbilityScoreHintPanel } from "./ui/AbilityScoreHintPanel";
+import { ClampedChips } from "./ui/ClampedChips";
 import { HpBar } from "./ui/HpBar";
 import { IconInfoList } from "./ui/IconInfoList";
 import { IconStat } from "./ui/IconStat";
@@ -26,6 +28,23 @@ import { Pill } from "./ui/Pill";
 import { SectionDivider } from "./ui/SectionDivider";
 import { SensesSection } from "./ui/SensesSection";
 import { SubHeading } from "./ui/SubHeading";
+
+/**
+ * The grid-row slot (and its top spacing) of each block when `CharacterStatBlock`
+ * is rendered with `alignedRows` — see that prop. Rows 1–2 are the card's own
+ * header and toolbar, so the stat block starts at row 3. Spacing is a top
+ * margin per block rather than a grid `gap` so a row no card in the Party
+ * row fills (nobody has a resistance, say) collapses to nothing instead of
+ * leaving two gaps behind. Literal class strings so Tailwind can see them.
+ */
+const ROW_SLOT = {
+  hp: "row-start-3 mt-3.5",
+  senses: "row-start-4 mt-3.5",
+  ability: "row-start-5 mt-3.5",
+  defenses: "row-start-6 mt-3.5",
+  skills: "row-start-7 mt-3.5",
+  resources: "row-start-8 mt-3.5",
+} as const;
 
 /**
  * Everything about a character's stat block below the header/toolbar — HP
@@ -49,6 +68,7 @@ export function CharacterStatBlock({
   showAllSkills = true,
   afterSkills,
   expandedResources = false,
+  alignedRows = false,
 }: {
   character: Character;
   /** Passed straight through to each `SectionDivider` — see its own doc comment. Both `CharacterCard` and `CharacterDetailsModal` pass it, for the same tight rhythm in the card and the modal it opens into. */
@@ -74,8 +94,20 @@ export function CharacterStatBlock({
   afterSkills?: ReactNode;
   /** `CharacterDetailsModal` passes `true` — the itemized Limited Use/Spell Slots breakdown (normally tucked behind the Resources bar's hover hint, to keep the compact card short) renders directly underneath instead, always visible, since the modal has the room the card doesn't. See `ResourceTrackerBar`'s own `expanded` prop for what actually changes. */
   expandedResources?: boolean;
+  /**
+   * `CharacterCard` passes `true` — puts each block in its own row of the
+   * Party row's shared grid (so the same block sits at the same height in
+   * every card, and the cards end up equally tall) and caps the two
+   * variable-length blocks: Skills at `CARD_MAX_SKILL_ROWS` rows and
+   * Defenses at `CARD_MAX_DEFENSE_LINES` lines, the rest folded into a
+   * "+N more" chip. Without a cap one character with a long list would
+   * stretch every card in the row. The details modal leaves it off and shows
+   * everything.
+   */
+  alignedRows?: boolean;
 }) {
   const c = character;
+  const slot = (key: keyof typeof ROW_SLOT) => (alignedRows ? ROW_SLOT[key] : undefined);
   const isDown = c.combat.hp <= 0;
 
   const fullSkillList: SkillProficiency[] = (Object.keys(SKILL_LABELS) as SkillName[])
@@ -86,9 +118,22 @@ export function CharacterStatBlock({
   );
   const visibleSkills = showAllSkills ? fullSkillList : trainedSkills;
 
+  // `withPanel=false` is the same chip minus its hover hint — what the
+  // "+N more" popover lists (a hint inside another hint isn't useful there).
+  const skillPill = (skill: SkillProficiency, withPanel: boolean) => {
+    const color = skill.expertise ? "rose" : skill.proficient ? "amber" : skill.halfProficiency ? "orange" : "slate";
+    return (
+      <Pill key={skill.name} panel={withPanel ? <SkillPanel skill={skill} /> : undefined} color={color}>
+        {formatModifier(skillBonus(c, skill))} {SKILL_ABBR[skill.name]}
+        {skill.advantage === "advantage" && <span className="ml-0.5 text-emerald-400">▲</span>}
+        {skill.advantage === "disadvantage" && <span className="ml-0.5 text-red-400">▼</span>}
+      </Pill>
+    );
+  };
+
   return (
     <>
-      <div>
+      <div className={slot("hp")}>
         <HpBar
           hp={c.combat.hp}
           maxHp={c.combat.maxHp}
@@ -138,10 +183,11 @@ export function CharacterStatBlock({
         passiveInsight={c.combat.passiveInsight}
         senses={c.senses}
         alwaysShow={alwaysShowSenses}
+        className={slot("senses")}
       />
 
       {/* Ability Scores — merged Stats + Saving Throws (see `AbilityScoreBox`'s own doc comment) */}
-      <SectionDivider compact={compact}>
+      <SectionDivider compact={compact} className={slot("ability")}>
         <SubHeading>Ability Scores</SubHeading>
         <div className="grid grid-cols-6 gap-1.5">
           {STAT_ORDER.map((key) => {
@@ -177,23 +223,25 @@ export function CharacterStatBlock({
           { label: "Immune", value: c.immunities.join(", "), panel: IMMUNE_HINT_PANEL },
           { label: "Vulnerable", value: c.vulnerabilities.join(", "), panel: VULNERABLE_HINT_PANEL },
         ]}
+        className={slot("defenses")}
+        maxLines={alignedRows ? CARD_MAX_DEFENSE_LINES : undefined}
       />
 
       {visibleSkills.length > 0 && (
-        <SectionDivider compact={compact}>
+        <SectionDivider compact={compact} className={slot("skills")}>
           <SubHeading>Skills</SubHeading>
-          <div className="flex flex-wrap gap-1.5">
-            {visibleSkills.map((skill) => {
-              const color = skill.expertise ? "rose" : skill.proficient ? "amber" : skill.halfProficiency ? "orange" : "slate";
-              return (
-                <Pill key={skill.name} panel={<SkillPanel skill={skill} />} color={color}>
-                  {formatModifier(skillBonus(c, skill))} {SKILL_ABBR[skill.name]}
-                  {skill.advantage === "advantage" && <span className="ml-0.5 text-emerald-400">▲</span>}
-                  {skill.advantage === "disadvantage" && <span className="ml-0.5 text-red-400">▼</span>}
-                </Pill>
-              );
-            })}
-          </div>
+          {alignedRows ? (
+            <ClampedChips
+              maxRows={CARD_MAX_SKILL_ROWS}
+              items={visibleSkills.map((skill) => ({
+                key: `${skill.name}:${formatModifier(skillBonus(c, skill))}:${skill.advantage ?? ""}:${skill.expertise ? "e" : skill.proficient ? "p" : "x"}`,
+                chip: skillPill(skill, true),
+                plain: skillPill(skill, false),
+              }))}
+            />
+          ) : (
+            <div className="flex flex-wrap gap-1.5">{visibleSkills.map((skill) => skillPill(skill, true))}</div>
+          )}
         </SectionDivider>
       )}
 
@@ -214,7 +262,7 @@ export function CharacterStatBlock({
           empty bar for the edge case of a spellcasting class with no slots
           tracked yet. */}
       {averageOverallPercent(c.resources, c.spellSlots) !== null && (
-        <SectionDivider compact={compact}>
+        <SectionDivider compact={compact} className={slot("resources")}>
           <ResourceTrackerBar
             resources={c.resources}
             spellSlots={c.spellSlots}

@@ -1,4 +1,9 @@
+"use client";
+
+import { useRef } from "react";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { useFitCount } from "@/hooks/useFitCount";
+import { defenseLineBudget, splitList } from "@/lib/cardClamp";
 import { ImmuneIcon, LanguageIcon, ResistIcon, ToolIcon, VulnerableIcon } from "./icons";
 
 export interface IconInfoEntry {
@@ -37,12 +42,23 @@ const ICON_BY_LABEL: Record<string, (props: { className?: string }) => React.Rea
  * no value are skipped; the hint anchors to the label only, same convention
  * as every other hint in these cards.
  */
-export function IconInfoList({ entries }: { entries: IconInfoEntry[] }) {
+export function IconInfoList({
+  entries,
+  className = "",
+  maxLines,
+}: {
+  entries: IconInfoEntry[];
+  /** Appends extra utilities (e.g. a grid-row slot) to the list's own wrapper. */
+  className?: string;
+  /** Total line budget across all entries — see `ClampedEntry`. Omit to show every value in full (the details modal, the creature card). */
+  maxLines?: number;
+}) {
   const visible = entries.filter((e) => e.value);
   if (visible.length === 0) return null;
+  const budget = maxLines ? defenseLineBudget(visible.length, maxLines) : null;
   return (
-    <div className="space-y-1 text-sm text-slate-300">
-      {visible.map((e) => {
+    <div className={`space-y-1 text-sm text-slate-300 ${className}`.trim()}>
+      {visible.map((e, i) => {
         const Icon = ICON_BY_LABEL[e.label];
         return (
           // A previous pass here nested `label`+`value` inside their own
@@ -67,15 +83,61 @@ export function IconInfoList({ entries }: { entries: IconInfoEntry[] }) {
           // the moment a value wraps.
           <div key={e.label} className="flex items-start gap-1">
             {Icon && <Icon className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />}
-            <span>
-              <InfoTooltip inline panel={e.panel}>
-                <span className="whitespace-nowrap text-slate-500">{e.label}:</span>
-              </InfoTooltip>{" "}
-              {e.value}
-            </span>
+            {budget ? (
+              <ClampedEntry entry={e} lines={budget[i]} />
+            ) : (
+              <span>
+                <InfoTooltip inline panel={e.panel}>
+                  <span className="whitespace-nowrap text-slate-500">{e.label}:</span>
+                </InfoTooltip>{" "}
+                {e.value}
+              </span>
+            )}
           </div>
         );
       })}
     </div>
+  );
+}
+
+/**
+ * One entry held to `lines` lines: the label and as many of the value's
+ * items as fit, then a small "+N more" chip whose hint lists the rest. The
+ * clamp is a plain `max-height` in the element's own `lh` units (so it
+ * tracks the real line height, not a pixel guess) — `useFitCount` keeps
+ * dropping the last item until nothing is cut off, and the chip is part of
+ * what has to fit. Used by the dashboard card's Defenses block; equal-height
+ * cards size every card to the tallest one, so an unbounded resistance list
+ * would stretch the whole row.
+ */
+function ClampedEntry({ entry, lines }: { entry: IconInfoEntry; lines: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const items = splitList(entry.value ?? "");
+  const count = useFitCount(ref, items.length, entry.value ?? "", (el) => el.scrollHeight > el.clientHeight + 1);
+  const hidden = items.slice(count);
+  return (
+    <span ref={ref} className="block min-w-0 flex-1 overflow-hidden" style={{ maxHeight: `${lines}lh` }}>
+      <InfoTooltip inline panel={entry.panel}>
+        <span className="whitespace-nowrap text-slate-500">{entry.label}:</span>
+      </InfoTooltip>{" "}
+      {items.slice(0, count).join(", ")}
+      {hidden.length > 0 && (
+        <>
+          {count > 0 && " "}
+          <InfoTooltip
+            hoverOnly
+            panel={
+              <p>
+                <span className="text-slate-500">{entry.label}:</span> {hidden.join(", ")}
+              </p>
+            }
+          >
+            <span className="inline-block h-[18px] rounded border border-slate-800 bg-slate-800/40 px-1.5 text-[11px] font-medium leading-[18px] text-slate-200">
+              +{hidden.length} more
+            </span>
+          </InfoTooltip>
+        </>
+      )}
+    </span>
   );
 }

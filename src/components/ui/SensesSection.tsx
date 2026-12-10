@@ -29,6 +29,7 @@ export function SensesSection({
   passiveInsight,
   senses,
   alwaysShow = false,
+  className,
 }: {
   compact?: boolean;
   passivePerception: number;
@@ -37,9 +38,11 @@ export function SensesSection({
   passiveInsight: number;
   senses: Array<{ name: string; range: number }>;
   alwaysShow?: boolean;
+  /** Passed to the section's own `SectionDivider` — a grid-row slot when the card sits in the equal-height Party row. */
+  className?: string;
 }) {
   return (
-    <SectionDivider compact={compact}>
+    <SectionDivider compact={compact} className={className}>
       <SubHeading>Senses</SubHeading>
       {/* `color="box"` — these three read as ability-score-box siblings, not
           a "chip" with a meaningful hue (see `Pill`'s `COLOR_STYLES` doc
