@@ -46,15 +46,20 @@ export function IconInfoList({
   entries,
   className = "",
   maxLines,
+  emptyText,
 }: {
   entries: IconInfoEntry[];
   /** Appends extra utilities (e.g. a grid-row slot) to the list's own wrapper. */
   className?: string;
   /** Total line budget across all entries — see `ClampedEntry`. Omit to show every value in full (the details modal, the creature card). */
   maxLines?: number;
+  /** Shown (muted, one line) when no entry has a value, instead of rendering nothing. Omit to render nothing. */
+  emptyText?: string;
 }) {
   const visible = entries.filter((e) => e.value);
-  if (visible.length === 0) return null;
+  if (visible.length === 0) {
+    return emptyText ? <div className={`text-sm text-slate-600 ${className}`.trim()}>{emptyText}</div> : null;
+  }
   const budget = maxLines ? defenseLineBudget(visible.length, maxLines) : null;
   return (
     <div className={`space-y-1 text-sm text-slate-300 ${className}`.trim()}>

@@ -27,6 +27,8 @@ export function CharacterCard({
   dragEnabled = false,
   customConditionLibrary = [],
   onCustomConditionLibraryChange,
+  showEmptyDefenses = false,
+  showEmptySenses = false,
 }: {
   character: Character;
   onRemove?: (id: string) => void;
@@ -36,6 +38,10 @@ export function CharacterCard({
   /** The campaign's shared custom-conditions library — see `CustomConditionTemplate`'s own doc comment. */
   customConditionLibrary?: CustomConditionTemplate[];
   onCustomConditionLibraryChange?: (library: CustomConditionTemplate[]) => void;
+  /** True when a neighbouring card in the Party row has defenses — this card then shows "No special defenses" instead of an empty gap. */
+  showEmptyDefenses?: boolean;
+  /** True when a neighbouring card in the Party row has named senses (Darkvision etc.) — this card then shows "No special senses"; when nobody has any, the line is omitted everywhere. */
+  showEmptySenses?: boolean;
 }) {
   const c = character;
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -139,7 +145,7 @@ export function CharacterCard({
         </div>
       </div>
 
-      <CharacterStatBlock character={c} compact alwaysShowSenses showAllSkills={false} alignedRows />
+      <CharacterStatBlock character={c} compact alwaysShowSenses={showEmptySenses} showAllSkills={false} alignedRows showEmptyDefenses={showEmptyDefenses} />
 
       {detailsOpen && (
         <CharacterDetailsModal

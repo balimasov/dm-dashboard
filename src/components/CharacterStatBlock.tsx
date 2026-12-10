@@ -69,11 +69,12 @@ export function CharacterStatBlock({
   afterSkills,
   expandedResources = false,
   alignedRows = false,
+  showEmptyDefenses = false,
 }: {
   character: Character;
   /** Passed straight through to each `SectionDivider` — see its own doc comment. Both `CharacterCard` and `CharacterDetailsModal` pass it, for the same tight rhythm in the card and the modal it opens into. */
   compact?: boolean;
-  /** `CharacterCard` passes `true` — the Senses row (with a "No special senses" fallback) always renders so neighboring cards in the same row line up at the same height regardless of who happens to have Darkvision. `CharacterDetailsModal` leaves it at the default (row hidden entirely when there are no senses) since there's no row of neighbors to align with there. */
+  /** `CharacterCard` passes `true` only when some neighbour in the Party row has named senses — the "No special senses" fallback line then renders so cards without Darkvision keep the same row height as ones with it; when nobody has any, the line is omitted everywhere and the row collapses. `CharacterDetailsModal` leaves it at the default (row hidden entirely when there are no senses) since there's no row of neighbors to align with there. */
   alwaysShowSenses?: boolean;
   /**
    * `CharacterDetailsModal` leaves this at the default `true` — every one of
@@ -105,6 +106,8 @@ export function CharacterStatBlock({
    * everything.
    */
   alignedRows?: boolean;
+  /** With `alignedRows`: render a muted "No special defenses" line when this character has no resistances/immunities/vulnerabilities. The Party row passes `true` only when some other card in the row has defenses, so the row still collapses when nobody has any. */
+  showEmptyDefenses?: boolean;
 }) {
   const c = character;
   const slot = (key: keyof typeof ROW_SLOT) => (alignedRows ? ROW_SLOT[key] : undefined);
@@ -225,6 +228,7 @@ export function CharacterStatBlock({
         ]}
         className={slot("defenses")}
         maxLines={alignedRows ? CARD_MAX_DEFENSE_LINES : undefined}
+        emptyText={alignedRows && showEmptyDefenses ? "No special defenses" : undefined}
       />
 
       {visibleSkills.length > 0 && (

@@ -952,6 +952,10 @@ export function DashboardClient({
                       dragEnabled={dragEnabled}
                       customConditionLibrary={customConditionLibrary}
                       onCustomConditionLibraryChange={updateCustomConditionLibrary}
+                      showEmptySenses={visibleCharacters.some((o) => o.senses.length > 0)}
+                      showEmptyDefenses={visibleCharacters.some(
+                        (o) => o.resistances.length + o.immunities.length + o.vulnerabilities.length > 0,
+                      )}
                     />
                   ))}
                 </div>
