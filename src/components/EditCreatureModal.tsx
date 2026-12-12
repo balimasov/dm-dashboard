@@ -47,6 +47,9 @@ export function EditCreatureModal({
       onClose={onClose}
       onSave={() => {
         // The Encounter Builder prices a fight from each enemy's XP, so an enemy card must state it.
+        if (draft.category === "enemy" && !draft.challengeRating.trim()) {
+          throw new Error("Challenge Rating is required for an enemy — copy it from the stat block (e.g. 1/4, 3).");
+        }
         if (draft.category === "enemy" && parseOptionalNumber(draft.experiencePoints) === undefined) {
           throw new Error("Experience Points is required for an enemy — copy it from the stat block (0 is fine if it says 0 XP).");
         }

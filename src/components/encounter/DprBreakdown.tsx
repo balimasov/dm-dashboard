@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AttackRoutineOverride, EncounterAdvantage } from "@/lib/types";
 import { AttackRoutine, routineBreakdown } from "@/lib/encounter/attackRoutine";
+import { diceAverage } from "@/lib/encounter/dice";
 import { Button } from "@/components/ui/Button";
 import { inputCls } from "@/components/ui/Field";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -57,15 +58,16 @@ export function DprBreakdown({
   }
   const ac = previewAc ?? autoArmorClass;
   const result = routineBreakdown(routine, ac);
+  const dice = diceAverage(routine.diceCount, routine.dieSides);
+  const perHit = dice + routine.modifier;
   const patch = (changes: AttackRoutineOverride) => onOverride({ ...override, ...changes });
 
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">How attack damage per round is calculated</h4>
-        <span className="text-xs text-slate-500">
-          {routine.attacks} attack{routine.attacks === 1 ? "" : "s"} · {routine.diceCount}d{routine.dieSides}
-          {routine.modifier ? `${routine.modifier > 0 ? "+" : ""}${num(routine.modifier, routine.modifier % 1 ? 1 : 0)}` : ""} per hit · crit on 20
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attack routine behind Dmg · basic — edit any input</h4>
+        <span className="text-xs tabular-nums text-slate-400">
+          {routine.attacks} × ({num(result.hitChance * 100)}% hit × {num(perHit, 1)} per hit + {num(result.critChance * 100)}% crit × {num(dice, 1)} extra dice) = <b className="text-emerald-400">{num(result.expectedDamage, 1)}</b>
         </span>
       </div>
       <div className="grid gap-4 @xl:grid-cols-2">

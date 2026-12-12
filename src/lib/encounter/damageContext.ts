@@ -24,6 +24,23 @@ export const NEUTRAL_CONTEXT: DamageContext = {
 /** How many rounds ahead the forecast looks. */
 export const FORECAST_ROUNDS = 10;
 
+/**
+ * One line of the "where do the numbers come from" table: a source of damage
+ * and what it adds to each of the three headline figures. The rows of a
+ * combatant add up exactly to its `standard`, `perRound` and `opening`.
+ */
+export interface DamageSource {
+  label: string;
+  /** One plain sentence on how the figure was reached. */
+  detail: string;
+  /** Contribution to `standard` (Dmg · basic). */
+  standard: number;
+  /** Contribution to `perRound` (Dmg · avg round). */
+  perRound: number;
+  /** Contribution to `opening` (Dmg · burst). */
+  opening: number;
+}
+
 /** The damage figures every combatant — character, NPC, companion or enemy — reduces to. */
 export interface CombatantDamage {
   /** Attacks only, no limited resources (Sneak Attack and an active Rage are included — they cost no slot). */
@@ -47,6 +64,8 @@ export interface CombatantDamage {
   area: { damage: number; name: string } | null;
   /** Lower-case damage types this combatant deals — compared against enemy immunities. */
   damageTypes: string[];
+  /** Where the three figures above come from, row by row (they sum to `standard`, `perRound` and `opening`). */
+  sources: DamageSource[];
   /** Things the data could not express, shown as "partial data" so a DM knows to correct the figure by hand. */
   gaps: string[];
 }

@@ -175,8 +175,8 @@ export function DamageAnalysisBlocks({
       </ToolkitCard>
 
       <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">{calc.alliesAtRisk.length > 0 ? `${calc.alliesAtRisk.length} can drop in one round` : `Dmg · avg round ${num(calc.enemy.perRound)} · Dmg · burst ${num(calc.enemy.opening)}`}</span> : undefined}>
-        <Legend items={[{ cls: "bg-emerald-500", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst" }]} />
-        <Bars bars={enemies} max={max} perRoundCls="bg-emerald-500" onOpen={onOpenCombatant} showSpent={false} />
+        <Legend items={[{ cls: "bg-red-400", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst" }]} />
+        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" onOpen={onOpenCombatant} showSpent={false} />
         <Tiles
           tiles={calc.enemyTiles}
           tips={{

@@ -193,7 +193,7 @@ export function CreatureFormFields({
               onChange={(e) => onChange({ alignment: e.target.value })}
             />
           </Field>
-          <Field label="Challenge Rating">
+          <Field label={value.category === "enemy" ? "Challenge Rating *" : "Challenge Rating"} hint={value.category === "enemy" ? "Required for enemies." : undefined}>
             <input
               className={`${inputCls} w-full`}
               placeholder="1/4"

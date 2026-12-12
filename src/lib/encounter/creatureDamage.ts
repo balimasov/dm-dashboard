@@ -1,6 +1,6 @@
 import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, CreatureTrait } from "@/lib/types";
-import { AttackRoutine, applyRoutineOverride, damagePerHit, routineDamage } from "./attackRoutine";
-import { CombatantDamage, DamageContext, FORECAST_ROUNDS } from "./damageContext";
+import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
+import { CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
 import { diceAverage, parseDamage } from "./dice";
 
 const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
@@ -91,6 +91,8 @@ interface SaveDamage {
   unlimited: boolean;
   area: boolean;
   types: string[];
+  /** One plain sentence on how `perTarget` was reached. */
+  detail: string;
 }
 
 /** "Recharge 5-6" → 2/6, "Recharge 6" → 1/6; null for anything that isn't a dice recharge. */
@@ -129,6 +131,7 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
     unlimited: !trait.recharge,
     area,
     types: match[2] ? [match[2].toLowerCase()] : [],
+    detail: `DC ${trait.save.dc} ${trait.save.ability.toUpperCase()}: ${Math.round((1 - saved) * 100)}% fail × ${Math.round(fullDamage)} damage${half ? ", half on a save" : ""}${area ? `, assumed to hit ${ctx.areaTargets} ${ctx.areaTargets === 1 ? "target" : "targets"}` : ""}`,
   };
 }
 
@@ -263,7 +266,43 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   // A creature has no tracked resources: round 1 is the opening figure, every later round the steady one.
   const schedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => (r === 0 ? openingFull : sustainedFull));
 
+  // ---- Where the numbers come from, row by row; they add up to standard / perRound / opening before the multiplier.
+  const sources: DamageSource[] = [];
+  const useSave = unlimitedSave !== undefined && unlimitedSave.total > attackDamage;
+  if (useSave && unlimitedSave) {
+    sources.push({ label: unlimitedSave.name, detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
+  } else if (routine) {
+    const breakdown = routineBreakdown(routine, ctx.armorClass);
+    const dice = diceAverage(routine.diceCount, routine.dieSides);
+    const detail = plan && !options.attack
+      ? `Multiattack text: ${routine.attacks} attacks, each rated at the attack it names (hit chance vs AC ${Math.round(ctx.armorClass)})`
+      : `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)`;
+    sources.push({ label: routineLabel, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
+  }
+  if (bonusAttack > 0) sources.push({ label: "Bonus action attack", detail: "Its best bonus-action attack, every round", standard: bonusAttack, perRound: bonusAttack, opening: bonusAttack });
+  if (limitedSave) {
+    const gain = Math.max(0, limitedSave.total - standardBase);
+    if (gain > 0) {
+      sources.push({
+        label: limitedSave.name,
+        detail: `${limitedSave.detail}; replaces the basic attack — round 1 uses it, later rounds ${Math.round(limitedSave.perRoundChance * 100)}% of the time`,
+        standard: 0,
+        perRound: limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0,
+        opening: gain,
+      });
+    }
+  }
+  if (legendary > 0) sources.push({ label: "Legendary actions", detail: "3 per round between turns, spent on the best attack they allow", standard: 0, perRound: legendary, opening: legendary });
+  const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
+  if (multiplier !== 1) {
+    sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, detail: "Your damage change for this encounter", standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });
+  }
+  if (Math.abs(sumOf("perRound") - sustainedFull) > 0.05 || Math.abs(sumOf("opening") - openingFull) > 0.05) {
+    sources.push({ label: "Manual correction", detail: "Your figure for this encounter replaces the derived one", standard: 0, perRound: sustainedFull - sumOf("perRound"), opening: openingFull - sumOf("opening") });
+  }
+
   return {
+    sources,
     standard: standard * multiplier,
     perRound: sustainedFull,
     opening: openingFull,

@@ -216,3 +216,21 @@ describe("demo characters (the parsed layer the app really holds)", () => {
     }
   });
 });
+
+describe("damage sources", () => {
+  test("the rows add up to the headline figures, with spell slots and Action Surge as their own rows", () => {
+    const fighter = makeCharacter({
+      className: "Fighter",
+      level: 5,
+      features: [{ name: "Extra Attack" }, { name: "Action Surge" }] as never,
+      attacks: [makeAttack({ attackBonus: 7, damage: "1d8 +4" })],
+      resources: [{ name: "Action Surge", current: 1, max: 1, recovery: "short-rest" }] as never,
+    });
+    const d = characterDamage(fighter, { armorClass: 15, saveBonus: () => 2, areaTargets: 1 }, "rested", 4);
+    expect(d.sources.reduce((t, s) => t + s.standard, 0)).toBeCloseTo(d.standard, 5);
+    expect(d.sources.reduce((t, s) => t + s.perRound, 0)).toBeCloseTo(d.perRound, 5);
+    expect(d.sources.reduce((t, s) => t + s.opening, 0)).toBeCloseTo(d.opening, 5);
+    const surge = d.sources.find((s) => s.label === "Action Surge");
+    expect(surge?.opening).toBeCloseTo(d.standard, 5);
+  });
+});

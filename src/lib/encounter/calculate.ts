@@ -29,6 +29,8 @@ export interface AllyRow extends RowBase {
   resourcePercent: number;
   /** XP of an NPC/companion (stat block XP, else its CR's table XP); undefined for a player character. */
   xp?: number;
+  /** Challenge rating of an NPC/companion (undefined for a player character or when the stat block has none). */
+  cr?: string;
 }
 
 export interface EnemyRow extends RowBase {
@@ -246,6 +248,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         ac: c.ac,
         resourcePercent: 100,
         xp: allyXp(c),
+        cr: normalizeCr(c.challengeRating),
         overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
       };
     }),

@@ -144,3 +144,43 @@ describe("creatureSaveBonus", () => {
     expect(creatureSaveBonus(c, "str")).toBe(4);
   });
 });
+
+describe("damage sources", () => {
+  const totals = (d: ReturnType<typeof creatureDamage>) => ({
+    standard: d.sources.reduce((t, s) => t + s.standard, 0),
+    perRound: d.sources.reduce((t, s) => t + s.perRound, 0),
+    opening: d.sources.reduce((t, s) => t + s.opening, 0),
+  });
+  const breath = makeTrait({
+    name: "Fire Breath",
+    recharge: "Recharge 5-6",
+    save: { ability: "dex", dc: 14 },
+    aoe: { shape: "cone", size: 30 },
+    description: "Each creature in a 30-foot cone makes a DC 14 Dexterity saving throw, taking 45 (13d6) fire damage on a failed save, or half as much damage on a successful one.",
+  });
+  const legendaryClaw = makeTrait({ name: "Claw Swipe", group: "legendary", attack: { attackType: "melee", attackBonus: 7, damage: [{ dice: "1d6 +4", damageType: "slashing" }] } });
+
+  test("the rows add up to the three headline figures", () => {
+    for (const traits of [[claw], [claw, breath], [claw, breath, legendaryClaw]]) {
+      const d = creatureDamage(makeCreature({ traits }), ctx);
+      const t = totals(d);
+      expect(t.standard).toBeCloseTo(d.standard, 5);
+      expect(t.perRound).toBeCloseTo(d.perRound, 5);
+      expect(t.opening).toBeCloseTo(d.opening, 5);
+    }
+  });
+
+  test("a recharge breath is a burst-heavy row: full in round 1, a share of later rounds", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw, breath] }), ctx);
+    const row = d.sources.find((s) => s.label === "Fire Breath");
+    expect(row).toBeDefined();
+    expect(row!.standard).toBe(0);
+    expect(row!.opening).toBeGreaterThan(row!.perRound);
+  });
+
+  test("a damage multiplier and a manual figure show up as their own rows and keep the sums exact", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw] }), ctx, { damageMultiplier: 1.5, sustainedDamage: 30 });
+    expect(d.sources.map((s) => s.label)).toEqual(expect.arrayContaining(["Damage ×1.5", "Manual correction"]));
+    expect(totals(d).perRound).toBeCloseTo(30, 5);
+  });
+});

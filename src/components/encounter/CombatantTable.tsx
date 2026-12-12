@@ -7,11 +7,12 @@ import { PencilIcon } from "@/components/ui/icons";
 import { checkboxCls } from "@/components/ui/Field";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { AllyRow, EnemyRow } from "@/lib/encounter/calculate";
+import { DMG_LABELS } from "./damageLabels";
 import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
 
-const TH = "px-2 pb-1.5 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap";
-const TD = "px-2 py-1.5 text-right tabular-nums";
+export const TH = "px-2 pb-1.5 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap";
+export const TD = "px-2 py-1.5 text-right tabular-nums";
 
 function PartialData({ gaps }: { gaps: string[] }) {
   if (gaps.length === 0) return null;
@@ -74,6 +75,7 @@ export function AllyTable({
   onToggleAll,
   onEdit,
   onOpenCard,
+  creatureColumns = false,
 }: {
   label: string;
   rows: AllyRow[];
@@ -83,8 +85,11 @@ export function AllyTable({
   onToggleAll: (included: boolean) => void;
   onEdit: (id: string) => void;
   onOpenCard: (id: string) => void;
+  /** NPCs and companions have a stat block, so they show CR and XP like enemies do; player characters do not. */
+  creatureColumns?: boolean;
 }) {
   const counted = rows.filter((r) => r.included);
+  const columns = creatureColumns ? 10 : 8;
   const sum = (pick: (r: AllyRow) => number) => counted.reduce((t, r) => t + pick(r), 0);
   return (
     <div className="overflow-x-auto">
@@ -94,11 +99,13 @@ export function AllyTable({
             <th className={`${TH} text-left`}>
               <SelectAll label={label} checked={rows.length > 0 && counted.length === rows.length} indeterminate={counted.length > 0 && counted.length < rows.length} onChange={onToggleAll} />
             </th>
+            {creatureColumns && <th className={TH}>CR</th>}
+            {creatureColumns && <th className={TH}>XP</th>}
             <th className={TH}>HP</th>
             <th className={TH}>AC</th>
-            <th className={TH}><InfoLabel label="Dmg · basic" description="One Attack action without spells or limited resources, multiattack included." /></th>
-            <th className={TH}><InfoLabel label="Dmg · avg round" description="Average damage per round over the fight, spending limited resources best-first." /></th>
-            <th className={TH}><InfoLabel label="Dmg · burst" description="Damage in round 1, when every resource is still available." /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.standard.label} description={DMG_LABELS.standard.description} /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.perRound.label} description={DMG_LABELS.perRound.description} /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.opening.label} description={DMG_LABELS.opening.description} /></th>
             <th className={`${TH} text-left`}>Resources</th>
             <th className="w-8" />
           </tr>
@@ -106,7 +113,7 @@ export function AllyTable({
         <tbody>
           {rows.length === 0 && (
             <tr>
-              <td colSpan={8} className="px-2 py-3 text-sm text-slate-600">None in this campaign.</td>
+              <td colSpan={columns} className="px-2 py-3 text-sm text-slate-600">None in this campaign.</td>
             </tr>
           )}
           {rows.map((row) => (
@@ -125,6 +132,8 @@ export function AllyTable({
                     </div>
                   </div>
                 </td>
+                {creatureColumns && <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{row.cr ?? "—"}</td>}
+                {creatureColumns && <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{num(row.xp ?? 0)}</td>}
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{row.hp}/{row.maxHp}</td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{row.ac}</td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{num(row.standard, 1)}</td>
@@ -135,7 +144,7 @@ export function AllyTable({
               </tr>
               {editingId === row.id && (
                 <tr>
-                  <td colSpan={8} className="bg-slate-950/40 px-2 py-3">
+                  <td colSpan={columns} className="bg-slate-950/40 px-2 py-3">
                     <EditorFrame name={row.name} onClose={() => onEdit(row.id)} onOpenCard={() => onOpenCard(row.id)}>{renderEditor(row)}</EditorFrame>
                   </td>
                 </tr>
@@ -146,6 +155,8 @@ export function AllyTable({
         <tfoot>
           <tr className="border-t border-slate-700 font-semibold text-slate-100">
             <td className="px-2 py-1.5 text-left">Counted ({counted.length})</td>
+            {creatureColumns && <td />}
+            {creatureColumns && <td className={TD}>{num(sum((r) => r.xp ?? 0))}</td>}
             <td className={TD}>{num(sum((r) => r.hp))}/{num(sum((r) => r.maxHp))}</td>
             <td className={TD}>{counted.length ? num(sum((r) => r.ac) / counted.length, 1) : "—"}</td>
             <td className={TD}>{num(sum((r) => r.standard), 1)}</td>
@@ -220,9 +231,9 @@ export function EnemyTable({
             <th className={TH}>XP</th>
             <th className={TH}>HP</th>
             <th className={TH}>AC</th>
-            <th className={TH}><InfoLabel label="Dmg · basic" description="One Attack action without spells or limited resources, multiattack included." /></th>
-            <th className={TH}><InfoLabel label="Dmg · avg round" description="Average damage per round over the fight, spending limited resources best-first." /></th>
-            <th className={TH}><InfoLabel label="Dmg · burst" description="Damage in round 1, when every resource is still available." /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.standard.label} description={DMG_LABELS.standard.description} /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.perRound.label} description={DMG_LABELS.perRound.description} /></th>
+            <th className={TH}><InfoLabel label={DMG_LABELS.opening.label} description={DMG_LABELS.opening.description} /></th>
             <th className="w-8" />
           </tr>
         </thead>

@@ -124,6 +124,7 @@ export function EncounterSetupBlock({
             onToggleAll={(included) => onToggleAllAllies(tab, included)}
             onEdit={toggleEdit}
             onOpenCard={(id) => onOpenCard(tab === "character" ? "character" : "creature", id)}
+            creatureColumns={tab !== "character"}
             renderEditor={(row) => (
               <AllyEditPanel row={row} setup={allySetupFor(draft, row.id)} armorClass={calc.enemy.averageAc} onChange={(changes) => onAlly(row.id, changes)} onReset={() => onResetAlly(row.id)} />
             )}

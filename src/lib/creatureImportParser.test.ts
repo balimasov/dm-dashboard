@@ -3,30 +3,43 @@ import { parseCreatureImportYaml } from "./creatureImportParser";
 import { buildCreatureImportTemplate } from "./creatureImportTemplate";
 import { markdownToHtml } from "./journal";
 
-describe("experiencePoints for enemies", () => {
-  const base = (category: string, xp: string) =>
-    `templateName: Ogre\ncategory: ${category}\nac: 11\nmaxHp: 59\nspeed: 40\nstats: { str: 19, dex: 8, con: 16, int: 5, wis: 7, cha: 7 }\n${xp}`;
+describe("challengeRating and experiencePoints for enemies", () => {
+  const base = (category: string, extra: string) =>
+    `templateName: Ogre\ncategory: ${category}\nac: 11\nmaxHp: 59\nspeed: 40\nstats: { str: 19, dex: 8, con: 16, int: 5, wis: 7, cha: 7 }\n${extra}`;
 
   test("an enemy without experiencePoints is rejected", () => {
-    const outcome = parseCreatureImportYaml(base("enemy", ""));
+    const outcome = parseCreatureImportYaml(base("enemy", 'challengeRating: "2"'));
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.errors.join(" ")).toContain("experiencePoints");
   });
 
-  test("an enemy with XP — including an explicit 0 — is accepted", () => {
-    expect(parseCreatureImportYaml(base("enemy", "experiencePoints: 450")).ok).toBe(true);
-    const zero = parseCreatureImportYaml(base("enemy", "experiencePoints: 0"));
+  test("an enemy without challengeRating is rejected", () => {
+    const outcome = parseCreatureImportYaml(base("enemy", "experiencePoints: 450"));
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.errors.join(" ")).toContain("challengeRating");
+  });
+
+  test("an enemy missing both reports both", () => {
+    const outcome = parseCreatureImportYaml(base("enemy", ""));
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.errors.filter((e) => /challengeRating|experiencePoints/.test(e))).toHaveLength(2);
+  });
+
+  test("an enemy with CR and XP — including an explicit 0 — is accepted", () => {
+    expect(parseCreatureImportYaml(base("enemy", 'challengeRating: "2"\nexperiencePoints: 450')).ok).toBe(true);
+    const zero = parseCreatureImportYaml(base("enemy", 'challengeRating: "0"\nexperiencePoints: 0'));
     expect(zero.ok).toBe(true);
     if (zero.ok) expect(zero.result.input.experiencePoints).toBe(0);
   });
 
-  test("an NPC or companion may omit it", () => {
+  test("an NPC or companion may omit them", () => {
     expect(parseCreatureImportYaml(base("npc", "")).ok).toBe(true);
     expect(parseCreatureImportYaml(base("companion", "")).ok).toBe(true);
   });
 
-  test("the generated template marks it as required for enemies", () => {
-    expect(buildCreatureImportTemplate()).toContain("(обов'язково для category: enemy)");
+  test("the generated template marks both as required for enemies", () => {
+    const template = buildCreatureImportTemplate();
+    expect(template.match(/\(обов'язково для category: enemy\)/g)).toHaveLength(2);
   });
 });
 

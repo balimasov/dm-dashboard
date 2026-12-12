@@ -1,6 +1,6 @@
 import { AbilityScores, Attack, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
-import { CombatantDamage, DamageContext, FORECAST_ROUNDS } from "./damageContext";
+import { CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
 import { diceAverage, parseDamage } from "./dice";
 
 type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
@@ -151,6 +151,8 @@ function slotPool(c: Character, mode: EncounterResourceMode): number[] {
 interface ExtraSchedule {
   /** Extra damage over `standard` in each round, index 0 = round 1. */
   perRound: number[];
+  /** What produced each round's extra damage (a spell slot, Action Surge...) — feeds the "where the numbers come from" table. */
+  picks: Array<{ round: number; label: string; gain: number }>;
 }
 
 /**
@@ -167,32 +169,51 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   const hasSmite = c.knownSpells.some((s) => s.name === "Divine Smite");
   const pHitOnce = 1 - (1 - hitChance) ** attacks;
   const extra: number[] = Array.from({ length: rounds }, () => 0);
+  const picks: ExtraSchedule["picks"] = [];
 
   const remaining = [...slots];
   for (let r = 0; r < rounds && remaining.length > 0; r++) {
-    let best = { gain: 0, index: -1 };
+    let best = { gain: 0, index: -1, label: "" };
     remaining.forEach((level, index) => {
       let gain = 0;
-      for (const spell of spells) if (spell.level <= level) gain = Math.max(gain, spellExpected(spell, c, ctx) - standard);
-      if (hasSmite) gain = Math.max(gain, diceAverage(Math.min(5, 1 + level), 8) * pHitOnce);
-      if (gain > best.gain + 1e-9) best = { gain, index };
+      let label = "";
+      for (const spell of spells) {
+        if (spell.level > level) continue;
+        const g = spellExpected(spell, c, ctx) - standard;
+        if (g > gain) {
+          gain = g;
+          label = spell.name;
+        }
+      }
+      if (hasSmite) {
+        const g = diceAverage(Math.min(5, 1 + level), 8) * pHitOnce;
+        if (g > gain) {
+          gain = g;
+          label = "Divine Smite";
+        }
+      }
+      if (gain > best.gain + 1e-9) best = { gain, index, label: `${label} (level ${level} slot)` };
     });
     if (best.index < 0) break;
     extra[r] = best.gain;
+    picks.push({ round: r, label: best.label, gain: best.gain });
     remaining.splice(best.index, 1);
   }
 
   if (c.features.some((f) => /^Action Surge/i.test(f.name))) {
     const uses = limitedUses(c, /^Action Surge/i, mode) ?? 1;
-    if (uses > 0) extra[0] += standard;
+    if (uses > 0) {
+      extra[0] += standard;
+      picks.push({ round: 0, label: "Action Surge", gain: standard });
+    }
   }
-  return { perRound: extra };
+  return { perRound: extra, picks };
 }
 
 /** Damage in each of the next `FORECAST_ROUNDS` rounds: the standard routine plus that round's best resource spend. */
-function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, hitChance: number, attacks: number): number[] {
-  const { perRound } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, hitChance, attacks);
-  return perRound.map((extra) => standard + extra);
+function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, hitChance: number, attacks: number): { values: number[]; picks: ExtraSchedule["picks"] } {
+  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, hitChance, attacks);
+  return { values: perRound.map((extra) => standard + extra), picks };
 }
 
 function mean(values: number[]): number {
@@ -249,8 +270,9 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   const hitChance = breakdown?.hitChance ?? 0.6;
   const attacks = routine?.attacks ?? 1;
 
-  let currentSchedule = schedule(c, ctx, mode, standard, hitChance, attacks);
-  const fullSchedule = schedule(c, ctx, "rested", standard, hitChance, attacks);
+  const current = schedule(c, ctx, mode, standard, hitChance, attacks);
+  let currentSchedule = current.values;
+  const fullSchedule = schedule(c, ctx, "rested", standard, hitChance, attacks).values;
 
   let opening = currentSchedule[0];
   let perRound = mean(currentSchedule.slice(0, len));
@@ -310,6 +332,48 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   if (c.className === "Fighter" && c.subclass === "Battle Master") gaps.push("Battle Master maneuvers not counted");
   if (c.features.some((f) => /^Metamagic/i.test(f.name))) gaps.push("Metamagic not counted");
 
+  // ---- Where the numbers come from: the basic routine (and Sneak Attack), then what spending resources adds per round.
+  const sources: DamageSource[] = [];
+  if (routine && breakdown) {
+    const dice = diceAverage(routine.diceCount, routine.dieSides);
+    sources.push({
+      label: `${routineLabel} ×${routine.attacks}`,
+      detail: `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)`,
+      standard: attackDamage,
+      perRound: attackDamage,
+      opening: attackDamage,
+    });
+    const sneak = standard - attackDamage;
+    if (sneak > 1e-9) {
+      sources.push({ label: "Sneak Attack", detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`, standard: sneak, perRound: sneak, opening: sneak });
+    }
+  }
+  const byLabel = new Map<string, { rounds: number; total: number; first: number }>();
+  for (const pick of current.picks) {
+    if (pick.round >= len && pick.round !== 0) continue;
+    const entry = byLabel.get(pick.label) ?? { rounds: 0, total: 0, first: 0 };
+    if (pick.round < len) {
+      entry.rounds += 1;
+      entry.total += pick.gain;
+    }
+    if (pick.round === 0) entry.first += pick.gain;
+    byLabel.set(pick.label, entry);
+  }
+  for (const [label, entry] of byLabel) {
+    const isSurge = label === "Action Surge";
+    sources.push({
+      label,
+      detail: isSurge ? "A second Attack action in round 1" : `Replaces the basic attack in ${entry.rounds} of the ${len} target ${len === 1 ? "round" : "rounds"}; counted as the extra over the basic attack`,
+      standard: 0,
+      perRound: entry.total / len,
+      opening: entry.first,
+    });
+  }
+  const sum = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
+  if (Math.abs(sum("perRound") - perRound) > 0.05 || Math.abs(sum("opening") - opening) > 0.05) {
+    sources.push({ label: "Manual correction", detail: "Your figure for this encounter replaces the derived one", standard: 0, perRound: perRound - sum("perRound"), opening: opening - sum("opening") });
+  }
+
   const types = new Set<string>();
   for (const a of c.attacks) if (a.damageType) types.add(a.damageType.toLowerCase());
   for (const s of damaging) if (s.effectType) types.add(s.effectType.toLowerCase());
@@ -326,6 +390,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     maxHit: hits[0]?.damage ?? 0,
     maxHitSource: hits[0]?.name ?? "—",
     area: areaSpell ?? null,
+    sources,
     damageTypes: [...types],
     gaps,
   };
