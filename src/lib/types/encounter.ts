@@ -67,8 +67,6 @@ export interface EncounterEnemySetup {
  * Combatants missing from `allies`/`enemies` (added to the campaign after the
  * encounter was saved) fall back to the defaults in `encounterDefaults.ts`.
  */
-export type EncounterTargetDifficulty = "low" | "moderate" | "high";
-
 export interface Encounter {
   id: string;
   campaignId: string;
@@ -76,10 +74,6 @@ export interface Encounter {
   /** How many rounds the DM wants the fight to last — drives the target-HP figure. */
   targetRounds: number;
   resourceMode: EncounterResourceMode;
-  /** Which official budget the DM aims for. */
-  targetDifficulty: EncounterTargetDifficulty;
-  /** Percent of that budget the DM is willing to spend (100 = the official figure). Only the target moves — the official scale stays. */
-  budgetMultiplier: number;
   allies: Record<string, EncounterAllySetup>;
   enemies: Record<string, EncounterEnemySetup>;
   createdAt: string;

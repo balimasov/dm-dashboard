@@ -23,7 +23,6 @@ describe("official difficulty", () => {
     expect(calc.official.budget).toEqual({ low: 2000, moderate: 3000, high: 4400 });
     expect(calc.official.xp).toBe(900);
     expect(calc.official.difficulty).toBe("Low");
-    expect(calc.official.percentOfHigh).toBe(20);
   });
 
   test("enemies are not counted until the DM includes them", () => {
@@ -196,25 +195,14 @@ describe("enemy XP rules", () => {
   test("no counted characters is No Party; no counted enemies is No Encounter", () => {
     expect(run(ogre("o1"), setup(), []).official.difficulty).toBe("No Party");
     expect(calculateEncounter({ encounter: makeEncounter(), characters: party(), creatures: [ogre("o1")] }).official.difficulty).toBe("No Encounter");
-    expect(calculateEncounter({ encounter: makeEncounter(), characters: [], creatures: [] }).official.percentOfHigh).toBe(0);
-  });
-
-  test("the target budget follows the encounter's difficulty and multiplier", () => {
-    const calc = calculateEncounter({
-      encounter: makeEncounter({ targetDifficulty: "moderate", budgetMultiplier: 120, enemies: { o1: setup({ crOverride: "5" }) } }),
-      characters: party(),
-      creatures: [ogre("o1")],
-    });
-    expect(calc.official.target.value).toBe(3600);
-    expect(calc.official.target.remaining).toBe(1800);
-    expect(calc.official.difficulty).toBe("Low");
+    expect(calculateEncounter({ encounter: makeEncounter(), characters: [], creatures: [] }).official.difficulty).toBe("No Party");
   });
 });
 
 describe("encounter warnings", () => {
   const setup = (over = {}) => ({ included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1, ...over });
-  const ids = (enemies: Record<string, ReturnType<typeof setup>>, creatures: ReturnType<typeof ogre>[], extra = {}) =>
-    calculateEncounter({ encounter: makeEncounter({ enemies, ...extra }), characters: party(), creatures }).official.warnings.map((w) => w.id);
+  const ids = (enemies: Record<string, ReturnType<typeof setup>>, creatures: ReturnType<typeof ogre>[]) =>
+    calculateEncounter({ encounter: makeEncounter({ enemies }), characters: party(), creatures }).official.warnings.map((w) => w.id);
 
   test("Many Creatures: more than twice the party", () => {
     expect(ids({ o1: setup({ count: 9 }) }, [ogre("o1", { challengeRating: "1/8" })])).toContain("many");
@@ -233,12 +221,10 @@ describe("encounter warnings", () => {
     expect(ids(Object.fromEntries(four.slice(0, 3).map((c) => [c.id, setup()])), four.slice(0, 3))).not.toContain("complexity");
   });
 
-  test("Above High and Over Budget", () => {
+  test("Above High: past the official High budget", () => {
     const big = [ogre("o1", { challengeRating: "5" })];
     expect(ids({ o1: setup({ count: 4 }) }, big)).toContain("above-high");
-    const warnings = ids({ o1: setup({ count: 2 }) }, big, { targetDifficulty: "low" });
-    expect(warnings).toContain("over-budget");
-    expect(warnings).not.toContain("above-high");
+    expect(ids({ o1: setup({ count: 2 }) }, big)).not.toContain("above-high");
   });
 
   test("Modified Creature: changed stats without a CR re-rating", () => {

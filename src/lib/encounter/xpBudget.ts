@@ -135,30 +135,6 @@ export function ratingFor(xp: number, budget: XpBudget, partySize: number, enemy
   return difficultyFor(xp, budget);
 }
 
-export interface TargetBudget {
-  /** Selected difficulty's budget × the DM's multiplier. */
-  value: number;
-  /** Encounter XP as a percent of `value` (0 when there is no budget). */
-  utilization: number;
-  remaining: number;
-  exceeded: number;
-}
-
-/**
- * The DM's own goal on top of the official scale: pick Low/Moderate/High and
- * optionally stretch it ("120% of High"). Only this target moves — the
- * official rating above never does.
- */
-export function targetBudget(xp: number, budget: XpBudget, difficulty: "low" | "moderate" | "high", multiplierPercent: number): TargetBudget {
-  const value = Math.round((budget[difficulty] * multiplierPercent) / 100);
-  return {
-    value,
-    utilization: value > 0 ? (xp / value) * 100 : 0,
-    remaining: Math.max(0, value - xp),
-    exceeded: Math.max(0, xp - value),
-  };
-}
-
 /** A CR key ("1/4", "7") as a number, for comparing with levels. */
 export function crValue(cr: string | undefined): number | undefined {
   if (!cr) return undefined;

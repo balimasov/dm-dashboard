@@ -429,8 +429,6 @@ export const encounterUpdateSchema = z
     name: z.string().trim().min(1).max(80),
     targetRounds: z.number().int().min(1).max(10),
     resourceMode: z.enum(["rested", "current"]),
-    targetDifficulty: z.enum(["low", "moderate", "high"]),
-    budgetMultiplier: z.number().int().min(10).max(500),
     allies: z.record(z.string(), encounterAllySetupSchema),
     enemies: z.record(z.string(), encounterEnemySetupSchema),
   })

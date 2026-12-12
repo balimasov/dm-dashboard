@@ -1,8 +1,5 @@
 import { EncounterCalculation } from "@/lib/encounter/calculate";
 import { OfficialRating } from "@/lib/encounter/xpBudget";
-import { EncounterTargetDifficulty } from "@/lib/types";
-import { NumberStepper } from "@/components/ui/NumberStepper";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { HintPanel } from "@/components/ui/HintPanel";
 import { ToolkitCard } from "@/components/ui/ToolkitCard";
@@ -27,12 +24,6 @@ const RATING_FILL_CLS: Record<OfficialRating, string> = {
   "No Encounter": "bg-slate-600",
 };
 
-const TARGET_OPTIONS: Array<{ value: EncounterTargetDifficulty; label: string }> = [
-  { value: "low", label: "Low" },
-  { value: "moderate", label: "Moderate" },
-  { value: "high", label: "High" },
-];
-
 const NO_RATING_HINT: Partial<Record<OfficialRating, string>> = {
   "No Party": "Count at least one player character in Encounter setup to get a budget.",
   "No Encounter": "Count at least one enemy in Encounter setup to rate the fight.",
@@ -46,21 +37,15 @@ const NO_RATING_HINT: Partial<Record<OfficialRating, string>> = {
  */
 export function OfficialDifficultyBlock({
   calc,
-  targetDifficulty,
-  budgetMultiplier,
-  onTarget,
   open,
   onToggle,
 }: {
   calc: EncounterCalculation;
-  targetDifficulty: EncounterTargetDifficulty;
-  budgetMultiplier: number;
-  onTarget: (changes: { targetDifficulty?: EncounterTargetDifficulty; budgetMultiplier?: number }) => void;
   open: boolean;
   onToggle: () => void;
 }) {
   const { official } = calc;
-  const { target, warnings } = official;
+  const { warnings } = official;
   const rated = official.difficulty !== "No Party" && official.difficulty !== "No Encounter";
   const { budget } = official;
   const max = Math.max(budget.high * 1.25, official.xp * 1.08, 1);
@@ -89,49 +74,27 @@ export function OfficialDifficultyBlock({
           <span className="text-xl font-bold tabular-nums text-slate-50">
             {num(official.xp)} <span className="font-semibold text-slate-400">/ {num(budget.high)} XP</span>
           </span>
-          <span className={`rounded-md px-2.5 py-0.5 text-xs font-bold text-white ${RATING_FILL_CLS[official.difficulty]}`}>{official.percentOfHigh}% of High</span>
+          {budget.high > 0 && <span className="text-sm text-slate-400">{official.xp <= budget.high ? `${num(budget.high - official.xp)} XP to Above High` : `${num(official.xp - budget.high)} XP over High`}</span>}
         </div>
       </div>
       <div className="relative mb-14 mt-5 h-[18px] rounded-full border border-slate-700" style={{ background: zones }} role="img" aria-label={`${num(official.xp)} XP against the budgets`}>
         <div className={`absolute inset-y-0 left-0 rounded-full opacity-90 ${RATING_FILL_CLS[official.difficulty]}`} style={{ width: `${pct(official.xp)}%` }} />
-        {(
-          [
-            ["Low", budget.low, "text-emerald-400"],
-            ["Moderate", budget.moderate, "text-amber-400"],
-            ["High", budget.high, "text-orange-400"],
-          ] as const
-        ).map(([label, value, cls]) => (
-          <div key={label} className="absolute -bottom-2 -top-2 w-0.5 -translate-x-1/2 rounded-sm bg-slate-200" style={{ left: `${pct(value)}%` }}>
-            <span className={`absolute left-1/2 top-[calc(100%+6px)] -translate-x-1/2 whitespace-nowrap text-center text-[13px] font-bold leading-tight ${cls}`}>
+        {budget.high > 0 &&
+          [budget.low, budget.moderate, budget.high].map((value) => <div key={value} className="absolute -bottom-2 -top-2 w-0.5 -translate-x-1/2 rounded-sm bg-slate-200" style={{ left: `${pct(value)}%` }} />)}
+        {budget.high > 0 &&
+          (
+            [
+              ["Low", 0, budget.low, `up to ${num(budget.low)}`, "text-emerald-400"],
+              ["Moderate", budget.low, budget.moderate, `${num(budget.low)} – ${num(budget.moderate)}`, "text-amber-400"],
+              ["High", budget.moderate, budget.high, `${num(budget.moderate)} – ${num(budget.high)}`, "text-orange-400"],
+              ["Above High", budget.high, max, `over ${num(budget.high)}`, "text-red-400"],
+            ] as const
+          ).map(([label, from, to, range, cls]) => (
+            <span key={label} className={`absolute top-[calc(100%+14px)] -translate-x-1/2 whitespace-nowrap text-center text-[13px] font-bold leading-tight ${cls}`} style={{ left: `${(pct(from) + pct(to)) / 2}%` }}>
               {label}
-              <span className="block text-xs font-medium text-slate-300">{num(value)}</span>
+              <span className="hidden text-xs font-medium text-slate-300 @md:block">{range}</span>
             </span>
-          </div>
-        ))}
-        <span className="absolute right-0 top-[calc(100%+14px)] hidden whitespace-nowrap text-[13px] font-bold leading-tight text-red-400 @md:block">Above High</span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-800 pt-3">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[13px] text-slate-400">
-            <InfoLabel
-              label="Target"
-              description="The budget you aim for. Pick Low, Moderate or High and optionally stretch it (120% of High, for a deadlier fight). Only this target moves — the official rating above always uses the printed budgets."
-            />
-          </span>
-          <div className="w-56">
-            <SegmentedControl value={targetDifficulty} options={TARGET_OPTIONS} onChange={(value) => onTarget({ targetDifficulty: value })} />
-          </div>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <span className="text-[13px] text-slate-400">Multiplier</span>
-          <NumberStepper value={budgetMultiplier} min={10} max={500} step={10} label="budget multiplier" onChange={(value) => onTarget({ budgetMultiplier: value })} />
-          <span className="-ml-1 text-sm text-slate-500">%</span>
-        </div>
-        <p className="text-sm tabular-nums text-slate-400">
-          <span className="font-semibold text-slate-100">{num(target.value)} XP</span> target · {num(target.utilization)}% used ·{" "}
-          {target.exceeded > 0 ? <span className="font-semibold text-red-400">{num(target.exceeded)} XP over</span> : <span>{num(target.remaining)} XP left</span>}
-        </p>
+          ))}
       </div>
 
       {warnings.length > 0 && (

@@ -1,6 +1,6 @@
 import { crValue } from "./xpBudget";
 
-export type EncounterWarningId = "many" | "powerful" | "complexity" | "over-budget" | "above-high" | "modified";
+export type EncounterWarningId = "many" | "powerful" | "complexity" | "above-high" | "modified";
 
 export interface EncounterWarning {
   id: EncounterWarningId;
@@ -15,9 +15,6 @@ export interface WarningInput {
   enemies: Array<{ name: string; count: number; cr?: string; statBlock: string; statsModified: boolean; crChanged: boolean }>;
   xp: number;
   highBudget: number;
-  target: { value: number; exceeded: number };
-  /** The target is exactly the official High budget — "Over Budget" would only repeat "Above High". */
-  targetIsHigh: boolean;
 }
 
 /**
@@ -49,9 +46,6 @@ export function encounterWarnings(input: WarningInput): EncounterWarning[] {
     out.push({ id: "complexity", label: "Stat Block Complexity", text: `${blocks.size} different stat blocks — more than three is a lot to run at once.` });
   }
 
-  if (input.target.exceeded > 0 && !input.targetIsHigh) {
-    out.push({ id: "over-budget", label: "Over Budget", text: `${xp.toLocaleString("en-US")} XP is ${input.target.exceeded.toLocaleString("en-US")} over your target budget of ${input.target.value.toLocaleString("en-US")}.` });
-  }
   if (xp > input.highBudget && input.highBudget > 0) {
     out.push({ id: "above-high", label: "Above High", text: `${xp.toLocaleString("en-US")} XP is past the official High budget of ${input.highBudget.toLocaleString("en-US")}.` });
   }

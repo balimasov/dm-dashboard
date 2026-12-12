@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { XP_BUDGET_PER_CHARACTER, XP_BY_CR, crValue, difficultyFor, normalizeCr, partyXpBudget, ratingFor, targetBudget } from "./xpBudget";
+import { XP_BUDGET_PER_CHARACTER, XP_BY_CR, crValue, difficultyFor, normalizeCr, partyXpBudget, ratingFor } from "./xpBudget";
 
 describe("partyXpBudget", () => {
   test("sums the per-character budgets", () => {
@@ -82,21 +82,6 @@ describe("DMG 2024 acceptance figures", () => {
   test("XP sums from the CR table: 3 × CR 5, and 2 × CR 4 + 3 × CR 2", () => {
     expect(3 * XP_BY_CR["5"]).toBe(5400);
     expect(2 * XP_BY_CR["4"] + 3 * XP_BY_CR["2"]).toBe(3550);
-  });
-
-  test("a 120% multiplier moves only the target: High × 120% = 6600", () => {
-    const target = targetBudget(6600, fiveAtLevel5, "high", 120);
-    expect(target).toEqual({ value: 6600, utilization: 100, remaining: 0, exceeded: 0 });
-    expect(difficultyFor(6600, fiveAtLevel5)).toBe("Above High");
-  });
-
-  test("remaining and exceeded budget", () => {
-    expect(targetBudget(2000, fiveAtLevel5, "low", 100)).toMatchObject({ remaining: 500, exceeded: 0, utilization: 80 });
-    expect(targetBudget(3000, fiveAtLevel5, "low", 100)).toMatchObject({ remaining: 0, exceeded: 500 });
-  });
-
-  test("no budget never divides by zero", () => {
-    expect(targetBudget(500, { low: 0, moderate: 0, high: 0 }, "high", 100)).toEqual({ value: 0, utilization: 0, remaining: 0, exceeded: 500 });
   });
 });
 

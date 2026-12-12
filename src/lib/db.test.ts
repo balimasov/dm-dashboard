@@ -778,7 +778,7 @@ describe("encounters", () => {
   };
 
   function blank(campaignId: string, name = "Ford") {
-    return db.createEncounter({ campaignId, name, targetRounds: 4, resourceMode: "current", targetDifficulty: "high", budgetMultiplier: 100, allies: {}, enemies: {} });
+    return db.createEncounter({ campaignId, name, targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
   }
 
   it("creates and lists encounters per campaign in creation order", async () => {
@@ -841,14 +841,7 @@ describe("encounters", () => {
       .run("encounter-legacy", "campaign-enc-legacy", 0, JSON.stringify({ id: "encounter-legacy", campaignId: "campaign-enc-legacy", name: "Old", createdAt: "2026-01-01", updatedAt: "2026-01-01" }));
     raw.close();
 
-    expect(db.getEncounter("encounter-legacy")).toMatchObject({ name: "Old", targetRounds: 4, resourceMode: "current", targetDifficulty: "high", budgetMultiplier: 100, allies: {}, enemies: {} });
-  });
-
-  it("keeps the target difficulty and multiplier through update and duplicate", () => {
-    const created = blank("campaign-enc-target");
-    const updated = db.updateEncounter(created.id, { targetDifficulty: "moderate", budgetMultiplier: 120 });
-    expect(updated).toMatchObject({ targetDifficulty: "moderate", budgetMultiplier: 120 });
-    expect(db.duplicateEncounter(created.id)).toMatchObject({ targetDifficulty: "moderate", budgetMultiplier: 120 });
+    expect(db.getEncounter("encounter-legacy")).toMatchObject({ name: "Old", targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
   });
 
   it("is deleted together with its campaign", () => {

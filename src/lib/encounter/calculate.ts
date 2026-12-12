@@ -5,7 +5,7 @@ import { creatureDamage, creatureSaveBonus } from "./creatureDamage";
 import { CombatantDamage, DamageContext, FORECAST_ROUNDS, NEUTRAL_CONTEXT } from "./damageContext";
 import { allySetupFor, enemySetupFor } from "./encounterDefaults";
 import { EncounterWarning, encounterWarnings } from "./warnings";
-import { OfficialRating, TargetBudget, XP_BY_CR, XpBudget, normalizeCr, partyXpBudget, ratingFor, targetBudget } from "./xpBudget";
+import { OfficialRating, XP_BY_CR, XpBudget, normalizeCr, partyXpBudget, ratingFor } from "./xpBudget";
 
 export type AllyKind = "character" | "npc" | "companion";
 
@@ -73,8 +73,6 @@ export interface EncounterCalculation {
     xp: number;
     budget: XpBudget;
     difficulty: OfficialRating;
-    percentOfHigh: number;
-    target: TargetBudget;
     warnings: EncounterWarning[];
     /** Levels of the counted player characters the budget was built from. */
     levels: number[];
@@ -277,14 +275,11 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   const budget = partyXpBudget(levels);
   const xp = inEnemies.reduce((total, e) => total + e.xpEach * e.count, 0);
   const enemyBodies = inEnemies.reduce((t, e) => t + e.count, 0);
-  const target = targetBudget(xp, budget, encounter.targetDifficulty, encounter.budgetMultiplier);
   const warnings = encounterWarnings({
     levels,
     enemies: inEnemies,
     xp,
     highBudget: budget.high,
-    target,
-    targetIsHigh: encounter.targetDifficulty === "high" && encounter.budgetMultiplier === 100,
   });
 
   // ---- Side totals
@@ -333,7 +328,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   return {
     allies,
     enemies,
-    official: { xp, budget, difficulty: ratingFor(xp, budget, levels.length, enemyBodies), percentOfHigh: budget.high > 0 ? Math.round((xp / budget.high) * 100) : 0, target, warnings, levels },
+    official: { xp, budget, difficulty: ratingFor(xp, budget, levels.length, enemyBodies), warnings, levels },
     party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))], averageAc: allyContext.armorClass },
     enemy: { ...enemyTotals, creatures: enemyCount, hp: enemyHp, turns: enemyCount + legendaryTurns, averageAc: enemyContext.armorClass },
     duration: {

@@ -24,7 +24,7 @@ import { OfficialDifficultyBlock } from "./OfficialDifficultyBlock";
 
 /** The part of an encounter the Save button persists — what "unsaved changes" is measured against. */
 function serialize(e: Encounter): string {
-  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, targetDifficulty: e.targetDifficulty, budgetMultiplier: e.budgetMultiplier, allies: e.allies, enemies: e.enemies });
+  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, allies: e.allies, enemies: e.enemies });
 }
 
 const TAB_OF_KIND: Record<AllyKind, CombatantTab> = { character: "character", npc: "npc", companion: "companion" };
@@ -153,7 +153,7 @@ export function EncounterBuilderPanel({
       if (!draft) return;
       setSaving(true);
       try {
-        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, targetDifficulty: draft.targetDifficulty, budgetMultiplier: draft.budgetMultiplier, allies: draft.allies, enemies: draft.enemies });
+        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, allies: draft.allies, enemies: draft.enemies });
         setSavedJson(serialize(saved));
       } finally {
         setSaving(false);
@@ -254,7 +254,7 @@ export function EncounterBuilderPanel({
               </Button>
             </div>
 
-            <OfficialDifficultyBlock calc={calc} targetDifficulty={draft.targetDifficulty} budgetMultiplier={draft.budgetMultiplier} onTarget={patch} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
+            <OfficialDifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
             <EncounterSetupBlock
               draft={draft}
               calc={calc}
