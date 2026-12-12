@@ -2,24 +2,7 @@ import "server-only";
 import path from "path";
 import fs from "fs";
 import Database from "better-sqlite3";
-import {
-  AssistantChatMessage,
-  AssistantQueryEntityKind,
-  Campaign,
-  CampaignSummary,
-  Character,
-  Creature,
-  CreatureTrait,
-  CustomConditionTemplate,
-  HpHistoryEntry,
-  ItemCategory,
-  ItemRarity,
-  JournalEntry,
-  JournalEntryAudience,
-  JournalSession,
-  JournalSessionSummary,
-  QuickLink,
-} from "./types";
+import { AssistantChatMessage, AssistantQueryEntityKind, Campaign, CampaignSummary, Character, Creature, CreatureTrait, CustomConditionTemplate, HpHistoryEntry, ItemCategory, ItemRarity, JournalEntry, JournalEntryAudience, JournalSession, JournalSessionSummary, QuickLink, Encounter } from "./types";
 import type { UserRole } from "./auth";
 import { extractDndBeyondCharacterId } from "./dndBeyondUrl";
 import { nullsToUndefined } from "./nullsToUndefined";
@@ -77,6 +60,14 @@ function openDb(): Database.Database {
       id TEXT PRIMARY KEY,
       campaign_id TEXT NOT NULL,
       session_id TEXT NOT NULL,
+      data TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS encounters (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
       data TEXT NOT NULL
     )
   `);
@@ -359,6 +350,7 @@ export function deleteCampaign(id: string): void {
   const transaction = db.transaction(() => {
     db.prepare("DELETE FROM characters WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM creatures WHERE campaign_id = ?").run(id);
+    db.prepare("DELETE FROM encounters WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM journal_entries WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM journal_sessions WHERE campaign_id = ?").run(id);
     db.prepare("DELETE FROM assistant_messages WHERE campaign_id = ?").run(id);
@@ -426,6 +418,7 @@ export function duplicateCampaign(
     });
 
     const now = new Date().toISOString();
+    const creatureIdMap = new Map<string, string>();
     const creatures = listCreatures(sourceId).map((creature, index) => {
       const copy: Creature = {
         ...creature,
@@ -435,6 +428,7 @@ export function duplicateCampaign(
         createdAt: now,
         updatedAt: now,
       };
+      creatureIdMap.set(creature.id, copy.id);
       db.prepare("INSERT INTO creatures (id, campaign_id, position, data) VALUES (?, ?, ?, ?)").run(
         copy.id,
         copy.campaignId,
@@ -442,6 +436,29 @@ export function duplicateCampaign(
         JSON.stringify(copy)
       );
       return copy;
+    });
+
+    // Prepared encounters ride along with the roster they were built from: their per-combatant setup is keyed by
+    // character/creature id, so each key follows its combatant to the fresh id (a combatant with no counterpart
+    // — nothing should be missing, but a dangling key would be dead weight — is dropped).
+    listEncounters(sourceId).forEach((encounter, index) => {
+      const remap = <T>(setups: Record<string, T>, idMap: Map<string, string>): Record<string, T> =>
+        Object.fromEntries(Object.entries(setups).flatMap(([key, value]) => (idMap.has(key) ? [[idMap.get(key) as string, value]] : [])));
+      const copy: Encounter = {
+        ...encounter,
+        id: freshId("encounter"),
+        campaignId: newCampaignId,
+        allies: { ...remap(encounter.allies, characterIdMap), ...remap(encounter.allies, creatureIdMap) },
+        enemies: remap(encounter.enemies, creatureIdMap),
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.prepare("INSERT INTO encounters (id, campaign_id, position, data) VALUES (?, ?, ?, ?)").run(
+        copy.id,
+        copy.campaignId,
+        index,
+        JSON.stringify(copy)
+      );
     });
 
     return { campaign, characters, creatures };
@@ -863,6 +880,81 @@ export function reorderCreatures(orderedIds: string[]): void {
     ids.forEach((id, index) => update.run(index, id));
   });
   transaction(orderedIds);
+}
+
+// ---------------------------------------------------------------------------
+// Encounters — a DM's saved Encounter Builder setups. Only the *setup* is
+// stored (see `Encounter`'s own doc comment); every figure is recalculated
+// from the live characters/creatures when an encounter is opened.
+// ---------------------------------------------------------------------------
+
+function rowToEncounter(row: { data: string }): Encounter {
+  const parsed = JSON.parse(row.data) as Encounter;
+  return {
+    ...parsed,
+    targetRounds: parsed.targetRounds ?? 4,
+    resourceMode: parsed.resourceMode ?? "current",
+    allies: parsed.allies ?? {},
+    enemies: parsed.enemies ?? {},
+  };
+}
+
+export function listEncounters(campaignId: string): Encounter[] {
+  const rows = getDb()
+    .prepare("SELECT data FROM encounters WHERE campaign_id = ? ORDER BY position ASC")
+    .all(campaignId) as Array<{ data: string }>;
+  return rows.map(rowToEncounter);
+}
+
+export function getEncounter(id: string): Encounter | null {
+  const row = getDb().prepare("SELECT data FROM encounters WHERE id = ?").get(id) as { data: string } | undefined;
+  return row ? rowToEncounter(row) : null;
+}
+
+function nextEncounterPosition(campaignId: string): number {
+  const max = getDb()
+    .prepare("SELECT MAX(position) AS maxPosition FROM encounters WHERE campaign_id = ?")
+    .get(campaignId) as { maxPosition: number | null };
+  return (max.maxPosition ?? -1) + 1;
+}
+
+export function createEncounter(input: Omit<Encounter, "id" | "createdAt" | "updatedAt">): Encounter {
+  const now = new Date().toISOString();
+  const encounter: Encounter = { ...input, id: freshId("encounter"), createdAt: now, updatedAt: now };
+  getDb()
+    .prepare("INSERT INTO encounters (id, campaign_id, position, data) VALUES (?, ?, ?, ?)")
+    .run(encounter.id, encounter.campaignId, nextEncounterPosition(encounter.campaignId), JSON.stringify(encounter));
+  return encounter;
+}
+
+/** `id`, `campaignId` and the timestamps are never taken from `updates` — an encounter cannot be moved to another campaign or backdated through a PATCH. */
+export function updateEncounter(
+  id: string,
+  updates: Partial<Omit<Encounter, "id" | "campaignId" | "createdAt" | "updatedAt">>
+): Encounter | null {
+  const existing = getEncounter(id);
+  if (!existing) return null;
+  const updated: Encounter = { ...existing, ...updates, id: existing.id, campaignId: existing.campaignId, createdAt: existing.createdAt, updatedAt: new Date().toISOString() };
+  getDb().prepare("UPDATE encounters SET data = ? WHERE id = ?").run(JSON.stringify(updated), id);
+  return updated;
+}
+
+export function removeEncounter(id: string): void {
+  getDb().prepare("DELETE FROM encounters WHERE id = ?").run(id);
+}
+
+/** A saved copy of an encounter as another variant — same setup, its own id and a "(copy)" name, appended to the end of the list. */
+export function duplicateEncounter(id: string): Encounter | null {
+  const source = getEncounter(id);
+  if (!source) return null;
+  return createEncounter({
+    campaignId: source.campaignId,
+    name: `${source.name.replace(/ \(copy\)$/, "")} (copy)`,
+    targetRounds: source.targetRounds,
+    resourceMode: source.resourceMode,
+    allies: structuredClone(source.allies),
+    enemies: structuredClone(source.enemies),
+  });
 }
 
 function rowToJournalSession(row: { data: string }): JournalSession {

@@ -1,0 +1,326 @@
+import { savingThrowBonus } from "@/lib/characterMath";
+import { AbilityScores, Character, Creature, Encounter, EncounterResourceMode } from "@/lib/types";
+import { characterDamage, resourcePercent } from "./characterDamage";
+import { creatureDamage, creatureSaveBonus } from "./creatureDamage";
+import { CombatantDamage, DamageContext, FORECAST_ROUNDS, NEUTRAL_CONTEXT } from "./damageContext";
+import { allySetupFor, enemySetupFor } from "./encounterDefaults";
+import { EncounterDifficulty, XP_BY_CR, XpBudget, difficultyFor, normalizeCr, partyXpBudget } from "./xpBudget";
+
+export type AllyKind = "character" | "npc" | "companion";
+
+interface RowBase extends CombatantDamage {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  included: boolean;
+  ac: number;
+  /** Any manual correction (attack routine or damage figures) is in effect. */
+  overridden: boolean;
+}
+
+export interface AllyRow extends RowBase {
+  kind: AllyKind;
+  /** e.g. "Elf Paladin 5" or the creature type. */
+  subtitle: string;
+  level?: number;
+  hp: number;
+  maxHp: number;
+  /** Share of tracked limited resources still available, 0–100. */
+  resourcePercent: number;
+}
+
+export interface EnemyRow extends RowBase {
+  count: number;
+  /** Effective challenge rating after the DM's override (undefined when the creature has none). */
+  cr?: string;
+  crChanged: boolean;
+  xpEach: number;
+  /** HP of one creature after the percentage tweak. */
+  hpEach: number;
+  baseAc: number;
+  legendary: boolean;
+  /** Any change inside this encounter (HP %, AC, damage ×, CR, attack). */
+  modified: boolean;
+}
+
+export interface RoundForecast {
+  round: number;
+  partyDamage: number;
+  cumulative: number;
+  enemyHpLeft: number;
+}
+
+export interface SideTiles {
+  opening: number;
+  focused: number;
+  area: { damage: number; name: string } | null;
+  strongest: { damage: number; name: string };
+}
+
+export interface EncounterCalculation {
+  allies: AllyRow[];
+  enemies: EnemyRow[];
+  official: {
+    xp: number;
+    budget: XpBudget;
+    difficulty: EncounterDifficulty;
+    percentOfHigh: number;
+    /** Levels of the counted player characters the budget was built from. */
+    levels: number[];
+  };
+  party: SideTotals & { hp: number; maxHp: number; pool: number; turns: number; damageTypes: string[] };
+  enemy: SideTotals & { creatures: number; hp: number; turns: number; averageAc: number };
+  duration: {
+    estimatedRounds: number;
+    targetHp: number;
+    hpDifference: number;
+    percentOfTarget: number;
+    forecast: RoundForecast[];
+  };
+  partyTiles: SideTiles;
+  enemyTiles: SideTiles;
+  /** Allies the enemies' focus fire can drop in one round. */
+  alliesAtRisk: Array<{ id: string; name: string; hp: number }>;
+  /** Enemy creatures the party's focus fire can drop in one round. */
+  enemiesInReach: Array<{ id: string; name: string; hp: number }>;
+}
+
+interface SideTotals {
+  standard: number;
+  perRound: number;
+  opening: number;
+  openingFull: number;
+  /** Damage per round of the whole side with the current resources. */
+  schedule: number[];
+}
+
+export interface CalculateInput {
+  encounter: Encounter;
+  characters: Character[];
+  creatures: Creature[];
+}
+
+function average(values: number[], weights?: number[]): number {
+  const total = weights ? weights.reduce((a, b) => a + b, 0) : values.length;
+  if (total === 0) return 0;
+  return values.reduce((sum, v, i) => sum + v * (weights ? weights[i] : 1), 0) / total;
+}
+
+function contextFor(armorClasses: number[], weights: number[], saves: Array<(a: keyof AbilityScores) => number>): DamageContext {
+  const size = weights.reduce((a, b) => a + b, 0);
+  if (size === 0) return NEUTRAL_CONTEXT;
+  return {
+    armorClass: average(armorClasses, weights),
+    saveBonus: (ability) => average(saves.map((s) => s(ability)), weights),
+    areaTargets: Math.min(3, size),
+  };
+}
+
+function sumSchedules(schedules: number[][]): number[] {
+  return Array.from({ length: FORECAST_ROUNDS }, (_, r) => schedules.reduce((total, s) => total + (s[r] ?? 0), 0));
+}
+
+function topSum(values: number[], n: number): number {
+  return [...values].sort((a, b) => b - a).slice(0, n).reduce((a, b) => a + b, 0);
+}
+
+function clampRounds(rounds: number): number {
+  return Math.min(FORECAST_ROUNDS, Math.max(1, Math.round(rounds)));
+}
+
+/** Rounds until `hp` is gone, fractional, following the per-round schedule and then repeating its last value. */
+export function estimateRounds(hp: number, schedule: number[]): number {
+  if (hp <= 0) return 0;
+  let cumulative = 0;
+  for (let r = 0; r < schedule.length; r++) {
+    const damage = schedule[r];
+    if (cumulative + damage >= hp) return r + (damage > 0 ? (hp - cumulative) / damage : 0);
+    cumulative += damage;
+  }
+  const steady = Math.max(1, schedule[schedule.length - 1] ?? 1);
+  return schedule.length + (hp - cumulative) / steady;
+}
+
+function enemyXp(creature: Creature, crOverride: string | undefined): { cr?: string; xp: number } {
+  const cr = crOverride ?? normalizeCr(creature.challengeRating);
+  if (cr && cr in XP_BY_CR) return { cr, xp: XP_BY_CR[cr] };
+  return { cr, xp: creature.experiencePoints ?? 0 };
+}
+
+/**
+ * The whole calculator, as one pure function: given a saved encounter's setup
+ * and the campaign's live characters and creatures, returns every figure the
+ * panel shows. Hidden characters/creatures are never offered, NPCs and
+ * companions count on the party side, enemies on the other.
+ */
+export function calculateEncounter({ encounter, characters, creatures }: CalculateInput): EncounterCalculation {
+  const mode: EncounterResourceMode = encounter.resourceMode;
+  const rounds = clampRounds(encounter.targetRounds);
+
+  const visibleCharacters = characters.filter((c) => !c.hidden);
+  const visibleCreatures = creatures.filter((c) => !c.hidden);
+  const allyCreatures = visibleCreatures.filter((c) => c.category === "npc" || c.category === "companion");
+  const enemyCreatures = visibleCreatures.filter((c) => c.category === "enemy");
+
+  // Contexts: each side swings at the average of the *counted* other side.
+  const countedEnemies = enemyCreatures
+    .map((creature) => ({ creature, setup: enemySetupFor(encounter, creature.id) }))
+    .filter((e) => e.setup.included);
+  const countedCharacters = visibleCharacters.filter((c) => allySetupFor(encounter, c.id).included);
+  const countedAllyCreatures = allyCreatures.filter((c) => allySetupFor(encounter, c.id).included);
+
+  const enemyContext = contextFor(
+    countedEnemies.map((e) => e.creature.ac + e.setup.acDelta),
+    countedEnemies.map((e) => e.setup.count),
+    countedEnemies.map((e) => (ability) => creatureSaveBonus(e.creature, ability))
+  );
+  const allyContext = contextFor(
+    [...countedCharacters.map((c) => c.combat.ac), ...countedAllyCreatures.map((c) => c.ac)],
+    [...countedCharacters.map(() => 1), ...countedAllyCreatures.map(() => 1)],
+    [...countedCharacters.map((c) => (ability: keyof AbilityScores) => savingThrowBonus(c, ability)), ...countedAllyCreatures.map((c) => (ability: keyof AbilityScores) => creatureSaveBonus(c, ability))]
+  );
+
+  const allies: AllyRow[] = [
+    ...visibleCharacters.map((c): AllyRow => {
+      const setup = allySetupFor(encounter, c.id);
+      const damage = characterDamage(c, enemyContext, mode, rounds, setup);
+      return {
+        ...damage,
+        id: c.id,
+        kind: "character",
+        name: c.name,
+        subtitle: `${c.race} ${c.className} ${c.level}`.trim(),
+        avatarUrl: c.avatarUrl,
+        level: c.level,
+        included: setup.included,
+        hp: c.combat.hp,
+        maxHp: c.combat.maxHp,
+        ac: c.combat.ac,
+        resourcePercent: resourcePercent(c),
+        overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
+      };
+    }),
+    ...allyCreatures.map((c): AllyRow => {
+      const setup = allySetupFor(encounter, c.id);
+      const damage = creatureDamage(c, enemyContext, { attack: setup.attack, sustainedDamage: setup.sustainedDamage, openingDamage: setup.openingDamage });
+      return {
+        ...damage,
+        id: c.id,
+        kind: c.category === "npc" ? "npc" : "companion",
+        name: c.name,
+        subtitle: [c.size, c.creatureType].filter(Boolean).join(" ") || c.templateName,
+        avatarUrl: c.avatarUrl,
+        included: setup.included,
+        hp: c.hp,
+        maxHp: c.maxHp,
+        ac: c.ac,
+        resourcePercent: 100,
+        overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
+      };
+    }),
+  ];
+
+  const enemies: EnemyRow[] = enemyCreatures.map((creature): EnemyRow => {
+    const setup = enemySetupFor(encounter, creature.id);
+    const damage = creatureDamage(creature, allyContext, { attack: setup.attack, damageMultiplier: setup.damageMultiplier });
+    const { cr, xp } = enemyXp(creature, setup.crOverride);
+    const baseCr = normalizeCr(creature.challengeRating);
+    return {
+      ...damage,
+      id: creature.id,
+      name: creature.name,
+      avatarUrl: creature.avatarUrl,
+      included: setup.included,
+      count: setup.count,
+      cr,
+      crChanged: setup.crOverride !== undefined && setup.crOverride !== baseCr,
+      xpEach: xp,
+      hpEach: Math.max(1, Math.round((creature.maxHp * setup.hpPercent) / 100)),
+      ac: creature.ac + setup.acDelta,
+      baseAc: creature.ac,
+      legendary: creature.traits.some((t) => t.group === "legendary"),
+      overridden: Boolean(setup.attack),
+      modified: setup.hpPercent !== 100 || setup.acDelta !== 0 || setup.damageMultiplier !== 1 || setup.crOverride !== undefined || Boolean(setup.attack),
+    };
+  });
+
+  const inAllies = allies.filter((a) => a.included);
+  const inEnemies = enemies.filter((e) => e.included);
+
+  // ---- Official difficulty
+  const levels = inAllies.filter((a) => a.kind === "character" && a.level !== undefined).map((a) => a.level as number);
+  const budget = partyXpBudget(levels);
+  const xp = inEnemies.reduce((total, e) => total + e.xpEach * e.count, 0);
+
+  // ---- Side totals
+  const partySchedule = sumSchedules(inAllies.map((a) => a.schedule));
+  const enemySchedule = sumSchedules(inEnemies.map((e) => e.schedule.map((d) => d * e.count)));
+  const sideOf = (rows: CombatantDamage[], weights: number[], schedule: number[]): SideTotals => ({
+    standard: rows.reduce((t, r, i) => t + r.standard * weights[i], 0),
+    perRound: rows.reduce((t, r, i) => t + r.perRound * weights[i], 0),
+    opening: schedule[0] ?? 0,
+    openingFull: rows.reduce((t, r, i) => t + r.openingFull * weights[i], 0),
+    schedule,
+  });
+  const partyTotals = sideOf(inAllies, inAllies.map(() => 1), partySchedule);
+  const enemyTotals = sideOf(inEnemies, inEnemies.map((e) => e.count), enemySchedule);
+
+  const hp = inAllies.reduce((t, a) => t + a.hp, 0);
+  const maxHp = inAllies.reduce((t, a) => t + a.maxHp, 0);
+  const enemyHp = inEnemies.reduce((t, e) => t + e.hpEach * e.count, 0);
+  const enemyCount = inEnemies.reduce((t, e) => t + e.count, 0);
+
+  // ---- Duration
+  const targetHp = partySchedule.slice(0, rounds).reduce((a, b) => a + b, 0);
+  const estimatedRounds = estimateRounds(enemyHp, partySchedule);
+  const forecastLength = Math.min(8, Math.max(3, Math.max(rounds, Math.ceil(estimatedRounds)) + 1));
+  let cumulative = 0;
+  const forecast: RoundForecast[] = Array.from({ length: forecastLength }, (_, r) => {
+    const partyDamage = partySchedule[r] ?? partySchedule[partySchedule.length - 1] ?? 0;
+    cumulative += partyDamage;
+    return { round: r + 1, partyDamage, cumulative, enemyHpLeft: Math.max(0, enemyHp - cumulative) };
+  });
+
+  // ---- Focus fire and tiles
+  const enemyInstances = inEnemies.flatMap((e) => Array.from({ length: e.count }, () => e.perRound));
+  const enemyFocus = topSum(enemyInstances, 3);
+  const partyFocus = topSum(inAllies.map((a) => a.perRound), 3);
+  const poolOf = (a: AllyRow) => (mode === "rested" ? a.maxHp : a.hp);
+
+  const bestArea = (rows: CombatantDamage[]) => rows.map((r) => r.area).filter((x): x is { damage: number; name: string } => x !== null).sort((a, b) => b.damage - a.damage)[0] ?? null;
+  const bestHit = (rows: CombatantDamage[], names: string[]) => {
+    const best = rows.map((r, i) => ({ damage: r.maxHit, name: names[i] })).sort((a, b) => b.damage - a.damage)[0];
+    return best ?? { damage: 0, name: "—" };
+  };
+
+  const legendaryTurns = inEnemies.filter((e) => e.legendary).reduce((t, e) => t + 3 * e.count, 0);
+
+  return {
+    allies,
+    enemies,
+    official: { xp, budget, difficulty: difficultyFor(xp, budget), percentOfHigh: budget.high > 0 ? Math.round((xp / budget.high) * 100) : 0, levels },
+    party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))] },
+    enemy: { ...enemyTotals, creatures: enemyCount, hp: enemyHp, turns: enemyCount + legendaryTurns, averageAc: enemyContext.armorClass },
+    duration: {
+      estimatedRounds,
+      targetHp,
+      hpDifference: enemyHp - targetHp,
+      percentOfTarget: targetHp > 0 ? Math.round((enemyHp / targetHp) * 100) : 0,
+      forecast,
+    },
+    partyTiles: {
+      opening: partyTotals.opening,
+      focused: partyFocus,
+      area: bestArea(inAllies),
+      strongest: bestHit(inAllies, inAllies.map((a) => a.name)),
+    },
+    enemyTiles: {
+      opening: enemyTotals.opening,
+      focused: enemyFocus,
+      area: bestArea(inEnemies),
+      strongest: bestHit(inEnemies, inEnemies.map((e) => e.name)),
+    },
+    alliesAtRisk: enemyFocus > 0 ? inAllies.filter((a) => poolOf(a) <= enemyFocus).map((a) => ({ id: a.id, name: a.name, hp: poolOf(a) })).sort((a, b) => a.hp - b.hp) : [],
+    enemiesInReach: partyFocus > 0 ? inEnemies.filter((e) => e.hpEach <= partyFocus).map((e) => ({ id: e.id, name: e.name, hp: e.hpEach })) : [],
+  };
+}

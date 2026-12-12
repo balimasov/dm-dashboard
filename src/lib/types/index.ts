@@ -5,3 +5,4 @@ export * from "./creature";
 export * from "./campaign";
 export * from "./journal";
 export * from "./assistantHistory";
+export * from "./encounter";

@@ -388,6 +388,51 @@ export const creatureUpdateSchema = z
   })
   .partial();
 
+const encounterAdvantageSchema = z.enum(["normal", "advantage", "disadvantage"]);
+
+const attackRoutineOverrideSchema = z.object({
+  attacks: z.number().int().min(1).max(20).optional(),
+  attackBonus: z.number().min(-10).max(40).optional(),
+  diceCount: z.number().int().min(0).max(100).optional(),
+  dieSides: z.number().int().min(0).max(100).optional(),
+  modifier: z.number().min(-100).max(500).optional(),
+  advantage: encounterAdvantageSchema.optional(),
+});
+
+const encounterAllySetupSchema = z.object({
+  included: z.boolean(),
+  attack: attackRoutineOverrideSchema.optional(),
+  sustainedDamage: z.number().min(0).max(10000).optional(),
+  openingDamage: z.number().min(0).max(10000).optional(),
+});
+
+const encounterEnemySetupSchema = z.object({
+  included: z.boolean(),
+  count: z.number().int().min(1).max(50),
+  hpPercent: z.number().min(1).max(1000),
+  acDelta: z.number().min(-30).max(30),
+  damageMultiplier: z.number().min(0).max(10),
+  crOverride: z.string().max(10).optional(),
+  attack: attackRoutineOverrideSchema.optional(),
+});
+
+/** POST `/api/encounters` — the setup maps start empty, a new encounter only needs a campaign (and optionally a name). */
+export const encounterCreateSchema = z.object({
+  campaignId: z.string().min(1),
+  name: z.string().trim().min(1).max(80).optional(),
+});
+
+/** `Partial<Encounter>` minus its server-owned fields — PATCH `/api/encounters/[id]`. `allies`/`enemies` replace the whole map when sent. */
+export const encounterUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    targetRounds: z.number().int().min(1).max(10),
+    resourceMode: z.enum(["rested", "current"]),
+    allies: z.record(z.string(), encounterAllySetupSchema),
+    enemies: z.record(z.string(), encounterEnemySetupSchema),
+  })
+  .partial();
+
 export const reorderBodySchema = z.object({
   orderedIds: z.array(z.string()),
 });

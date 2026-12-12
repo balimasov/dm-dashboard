@@ -8,6 +8,8 @@ import {
   campaignUpdateSchema,
   characterUpdateSchema,
   creatureUpdateSchema,
+  encounterCreateSchema,
+  encounterUpdateSchema,
   journalEntryCreateSchema,
   journalEntryUpdateSchema,
   journalSessionCreateSchema,
@@ -577,5 +579,44 @@ describe("aiReplySchema", () => {
 
   it("rejects a missing reply field", () => {
     expect(aiReplySchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("encounterCreateSchema", () => {
+  it("needs a campaign id and takes an optional trimmed name", () => {
+    expect(encounterCreateSchema.safeParse({ campaignId: "c1" }).success).toBe(true);
+    expect(encounterCreateSchema.parse({ campaignId: "c1", name: "  Ford  " }).name).toBe("Ford");
+    expect(encounterCreateSchema.safeParse({}).success).toBe(false);
+    expect(encounterCreateSchema.safeParse({ campaignId: "c1", name: "   " }).success).toBe(false);
+  });
+});
+
+describe("encounterUpdateSchema", () => {
+  const enemy = { included: true, count: 2, hpPercent: 80, acDelta: 1, damageMultiplier: 1.5, crOverride: "3" };
+
+  it("accepts a partial update with both setup maps", () => {
+    const result = encounterUpdateSchema.safeParse({
+      name: "Ford",
+      targetRounds: 4,
+      resourceMode: "rested",
+      allies: { "char-1": { included: false, attack: { attackBonus: 9, advantage: "advantage" }, sustainedDamage: 20 } },
+      enemies: { "cr-1": enemy },
+    });
+    expect(result.success).toBe(true);
+    expect(encounterUpdateSchema.safeParse({}).success).toBe(true);
+  });
+
+  it("rejects out-of-range or mistyped values", () => {
+    expect(encounterUpdateSchema.safeParse({ targetRounds: 0 }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ targetRounds: 99 }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ resourceMode: "custom" }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ enemies: { x: { ...enemy, count: 0 } } }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ enemies: { x: { ...enemy, hpPercent: -5 } } }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ allies: { x: { included: "yes" } } }).success).toBe(false);
+  });
+
+  it("does not let a body carry server-owned fields through", () => {
+    const parsed = encounterUpdateSchema.parse({ name: "Ford", id: "other", campaignId: "other", createdAt: "x" });
+    expect(Object.keys(parsed)).toEqual(["name"]);
   });
 });

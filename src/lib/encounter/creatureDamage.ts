@@ -1,0 +1,238 @@
+import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, CreatureTrait } from "@/lib/types";
+import { AttackRoutine, applyRoutineOverride, damagePerHit, routineDamage } from "./attackRoutine";
+import { CombatantDamage, DamageContext, FORECAST_ROUNDS } from "./damageContext";
+import { diceAverage, parseDamage } from "./dice";
+
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+
+function readCount(token: string): number {
+  return NUMBER_WORDS[token.toLowerCase()] ?? Number(token);
+}
+
+/**
+ * How many attacks a Multiattack makes. A stat block's own Multiattack text
+ * ("The ogre makes two Greatclub attacks", "makes three attacks: one with its
+ * Bite and two with its Claws") is the only place that number lives — the
+ * structured trait fields (`attack`, `save`, `recharge`) have no field for it,
+ * see `creatureStructuredInfer.ts`. `null` when the text yields no number, so
+ * the caller can flag the figure as partial instead of guessing.
+ */
+export function multiattackCount(description: string | undefined): number | null {
+  if (!description) return null;
+  const direct = description.match(/\bmakes?\s+(one|two|three|four|five|six|seven|eight|\d+)\s+(?:[\w'’-]+\s+){0,3}?attacks?\b/i);
+  if (direct) return readCount(direct[1]);
+  const parts = [...description.matchAll(/\b(one|two|three|four|five|six|\d+)\s+(?:with|using)\b/gi)];
+  if (parts.length > 0) return parts.reduce((total, m) => total + readCount(m[1]), 0);
+  return null;
+}
+
+/** Damage of a stat-block attack as one routine — its several rolls (a bite plus extra cold damage) are folded into one expression. */
+function attackRoutine(attack: CreatureAttack, attacks: number): { routine: AttackRoutine; bonusMissing: boolean } {
+  let diceCount = 0;
+  let dieSides = 0;
+  let modifier = 0;
+  for (const roll of attack.damage) {
+    const parsed = parseDamage(roll.dice);
+    if (!parsed) continue;
+    if (diceCount === 0 && parsed.diceCount > 0) {
+      diceCount = parsed.diceCount;
+      dieSides = parsed.dieSides;
+      modifier += parsed.modifier;
+    } else {
+      modifier += diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
+    }
+  }
+  const bonusMissing = attack.attackBonus === undefined;
+  return {
+    routine: { attacks, attackBonus: attack.attackBonus ?? 4, diceCount, dieSides, modifier, advantage: "normal" },
+    bonusMissing,
+  };
+}
+
+interface SaveDamage {
+  name: string;
+  /** Per creature hit, if every one fails. */
+  fullDamage: number;
+  /** Expected damage per creature hit, after the opposing side's saves. */
+  perTarget: number;
+  /** Expected damage across the creatures it is assumed to hit. */
+  total: number;
+  /** Chance per round that the ability is available (recharge), 1 for an unlimited one, 0 for once-per-fight. */
+  perRoundChance: number;
+  unlimited: boolean;
+  area: boolean;
+  types: string[];
+}
+
+/** "Recharge 5-6" → 2/6, "Recharge 6" → 1/6; null for anything that isn't a dice recharge. */
+function rechargeChance(recharge: string): number | null {
+  const match = recharge.match(/recharge\s*(\d)(?:\s*-\s*(\d))?/i);
+  if (!match) return null;
+  const low = Number(match[1]);
+  const high = match[2] ? Number(match[2]) : low;
+  return Math.max(0, Math.min(1, (high - low + 1) / 6));
+}
+
+/**
+ * Damage of a save-based action. The structured `save` field carries only
+ * the DC and ability; the damage dice exist only in the trait's description,
+ * so they are read from it ("... takes 45 (13d6) fire damage ...") and the
+ * result is reported as a partial-data gap by the caller.
+ */
+function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null {
+  if (!trait.save || !trait.description) return null;
+  const match = trait.description.match(/\((\d+d\d+(?:\s*[+-]\s*\d+)?)\)\s*(?:([a-z]+)\s+)?damage/i);
+  if (!match) return null;
+  const parsed = parseDamage(match[1]);
+  if (!parsed) return null;
+  const fullDamage = diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
+  const saved = Math.min(1, Math.max(0, (21 + ctx.saveBonus(trait.save.ability) - trait.save.dc) / 20));
+  const half = /half as much damage|half damage/i.test(trait.description) ? 0.5 : 0;
+  const perTarget = fullDamage * (1 - saved + half * saved);
+  const area = Boolean(trait.aoe);
+  const recharge = trait.recharge ? rechargeChance(trait.recharge) : null;
+  return {
+    name: trait.name,
+    fullDamage,
+    perTarget,
+    total: area ? perTarget * ctx.areaTargets : perTarget,
+    perRoundChance: trait.recharge ? (recharge ?? 0) : 1,
+    unlimited: !trait.recharge,
+    area,
+    types: match[2] ? [match[2].toLowerCase()] : [],
+  };
+}
+
+function legendaryCost(trait: CreatureTrait): number {
+  const match = `${trait.name} ${trait.description ?? ""}`.match(/costs?\s+(\d+)\s+actions?/i);
+  return match ? Math.max(1, Number(match[1])) : 1;
+}
+
+export interface CreatureDamageOptions {
+  /** A manual correction of the main attack routine. */
+  attack?: AttackRoutineOverride;
+  /** Multiplies every figure (an enemy's "damage ×" tweak); 1 when absent. */
+  damageMultiplier?: number;
+  /** Manual per-round / opening figures with every resource available. */
+  sustainedDamage?: number;
+  openingDamage?: number;
+}
+
+/**
+ * Damage figures for any `Creature` — an enemy, an NPC or a companion — from
+ * its structured traits only. Attacks use the structured `attack` (to-hit and
+ * damage rolls); the number of attacks comes from the Multiattack text; a
+ * save-based action uses its structured DC plus the damage in its description;
+ * legendary attacks add what their action cost allows per round. Anything the
+ * data cannot express (spellcasting, an attack without structure) is listed
+ * in `gaps` rather than guessed.
+ */
+export function creatureDamage(creature: Creature, ctx: DamageContext, options: CreatureDamageOptions = {}): CombatantDamage {
+  const gaps: string[] = [];
+  const multiplier = options.damageMultiplier ?? 1;
+
+  const actionAttacks = creature.traits.filter((t) => t.attack && (t.group === "action" || t.group === undefined || t.group === "trait"));
+  const bonusAttacks = creature.traits.filter((t) => t.attack && t.group === "bonusAction");
+  const legendaryAttacks = creature.traits.filter((t) => t.attack && t.group === "legendary");
+  const multiattack = creature.traits.find((t) => /^multiattack/i.test(t.name));
+
+  let attackCount = 1;
+  if (multiattack) {
+    const counted = multiattackCount(multiattack.description);
+    if (counted === null) gaps.push("Multiattack text has no attack count — assumed one attack");
+    else attackCount = counted;
+  }
+
+  const singles = actionAttacks.map((trait) => {
+    const { routine, bonusMissing } = attackRoutine(trait.attack!, 1);
+    if (bonusMissing) gaps.push(`${trait.name}: attack bonus missing — assumed +4`);
+    return { trait, routine, expected: routineDamage(routine, ctx.armorClass) };
+  });
+  singles.sort((a, b) => b.expected - a.expected);
+  const bestSingle = singles[0];
+
+  let routine: AttackRoutine | null = null;
+  let attackDamage = 0;
+  let routineLabel = "No attack";
+  if (bestSingle) {
+    const mean = singles.reduce((total, s) => total + s.expected, 0) / singles.length;
+    routine = { ...bestSingle.routine, attacks: attackCount };
+    routineLabel = multiattack ? `Multiattack ×${attackCount}` : bestSingle.trait.name;
+    attackDamage = multiattack ? attackCount * mean : bestSingle.expected;
+    if (options.attack) {
+      routine = applyRoutineOverride(routine, options.attack);
+      attackDamage = routineDamage(routine, ctx.armorClass);
+    }
+  }
+
+  const bonusAttack = bonusAttacks
+    .map((t) => routineDamage(attackRoutine(t.attack!, 1).routine, ctx.armorClass))
+    .sort((a, b) => b - a)[0] ?? 0;
+
+  const saves = creature.traits
+    .map((t) => saveDamage(t, ctx))
+    .filter((s): s is SaveDamage => s !== null)
+    .sort((a, b) => b.total - a.total);
+  if (saves.length > 0) gaps.push("Save-based damage read from the description text");
+  const unlimitedSave = saves.find((s) => s.unlimited);
+  const limitedSave = saves.find((s) => !s.unlimited);
+
+  const standardBase = Math.max(attackDamage, unlimitedSave?.total ?? 0);
+  const standard = standardBase + bonusAttack;
+
+  let legendary = 0;
+  for (const trait of legendaryAttacks) {
+    const cost = legendaryCost(trait);
+    const each = routineDamage(attackRoutine(trait.attack!, 1).routine, ctx.armorClass);
+    legendary = Math.max(legendary, Math.floor(3 / cost) * each);
+  }
+
+  let perRound = standard + legendary;
+  let opening = standard + legendary;
+  if (limitedSave) {
+    const gain = Math.max(0, limitedSave.total - standardBase);
+    opening = standard + gain + legendary;
+    perRound += limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0;
+  }
+
+  if (!bestSingle && saves.length === 0) {
+    gaps.push(creature.spellcasting ? "Spellcasting damage is not structured — set it by hand" : "No structured attack — fill the creature's mechanics or set it by hand");
+  }
+
+  const hits: Array<{ name: string; damage: number }> = singles.map((s) => ({ name: s.trait.name, damage: damagePerHit(s.routine) }));
+  for (const s of saves) hits.push({ name: s.name, damage: s.fullDamage });
+  hits.sort((a, b) => b.damage - a.damage);
+  const areaSave = saves.filter((s) => s.area).sort((a, b) => b.fullDamage - a.fullDamage)[0];
+
+  const types = new Set<string>();
+  for (const t of creature.traits) for (const roll of t.attack?.damage ?? []) if (roll.damageType) types.add(roll.damageType.toLowerCase());
+  for (const s of saves) for (const type of s.types) types.add(type);
+
+  let sustainedFull = perRound * multiplier;
+  let openingFull = opening * multiplier;
+  if (options.sustainedDamage !== undefined) sustainedFull = options.sustainedDamage;
+  if (options.openingDamage !== undefined) openingFull = options.openingDamage;
+  // A creature has no tracked resources: round 1 is the opening figure, every later round the steady one.
+  const schedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => (r === 0 ? openingFull : sustainedFull));
+
+  return {
+    standard: standard * multiplier,
+    perRound: sustainedFull,
+    opening: openingFull,
+    schedule,
+    perRoundFull: sustainedFull,
+    openingFull,
+    routine,
+    routineLabel,
+    maxHit: (hits[0]?.damage ?? 0) * multiplier,
+    maxHitSource: hits[0]?.name ?? "—",
+    area: areaSave ? { damage: areaSave.fullDamage * multiplier, name: areaSave.name } : null,
+    damageTypes: [...types],
+    gaps,
+  };
+}
+
+/** The ability a creature saves with, for the opposing side's averages. */
+export function creatureSaveBonus(creature: Creature, ability: keyof AbilityScores): number {
+  return creature.savingThrows?.[ability] ?? Math.floor(((creature.stats[ability] ?? 10) - 10) / 2);
+}

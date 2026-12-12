@@ -770,3 +770,114 @@ describe("deleteAssistantMessages", () => {
     expect(db.listAssistantMessages("char-am-delete-b")).toHaveLength(1);
   });
 });
+
+describe("encounters", () => {
+  const setup = {
+    allies: { "char-1": { included: false } },
+    enemies: { "cr-1": { included: true, count: 2, hpPercent: 80, acDelta: 0, damageMultiplier: 1 } },
+  };
+
+  function blank(campaignId: string, name = "Ford") {
+    return db.createEncounter({ campaignId, name, targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
+  }
+
+  it("creates and lists encounters per campaign in creation order", async () => {
+    const campaignId = "campaign-enc-list";
+    const first = blank(campaignId, "First");
+    await tick();
+    const second = blank(campaignId, "Second");
+    blank("campaign-enc-other", "Elsewhere");
+
+    expect(db.listEncounters(campaignId).map((e) => e.id)).toEqual([first.id, second.id]);
+    expect(db.getEncounter(first.id)?.name).toBe("First");
+  });
+
+  it("an update changes only what it carries and never the id, campaign or creation time", () => {
+    const encounter = blank("campaign-enc-update");
+    const updated = db.updateEncounter(encounter.id, { name: "Renamed", targetRounds: 6, ...setup })!;
+
+    expect(updated.name).toBe("Renamed");
+    expect(updated.targetRounds).toBe(6);
+    expect(updated.enemies["cr-1"].count).toBe(2);
+    expect(updated.resourceMode).toBe("current");
+    expect(updated.campaignId).toBe("campaign-enc-update");
+    expect(updated.createdAt).toBe(encounter.createdAt);
+    expect(db.getEncounter(encounter.id)).toEqual(updated);
+  });
+
+  it("returns null when updating a missing encounter", () => {
+    expect(db.updateEncounter("encounter-missing", { name: "x" })).toBeNull();
+  });
+
+  it("duplicates the setup under its own id with a single '(copy)' suffix", () => {
+    const encounter = blank("campaign-enc-dup");
+    db.updateEncounter(encounter.id, setup);
+    const copy = db.duplicateEncounter(encounter.id)!;
+    const again = db.duplicateEncounter(copy.id)!;
+
+    expect(copy.id).not.toBe(encounter.id);
+    expect(copy.name).toBe("Ford (copy)");
+    expect(again.name).toBe("Ford (copy)");
+    expect(copy.enemies).toEqual(setup.enemies);
+    copy.enemies["cr-1"].count = 9;
+    expect(db.getEncounter(encounter.id)?.enemies["cr-1"].count).toBe(2);
+    expect(db.duplicateEncounter("encounter-missing")).toBeNull();
+  });
+
+  it("removes one encounter without touching its siblings", async () => {
+    const campaignId = "campaign-enc-remove";
+    const a = blank(campaignId, "A");
+    await tick();
+    const b = blank(campaignId, "B");
+    db.removeEncounter(a.id);
+    expect(db.listEncounters(campaignId).map((e) => e.id)).toEqual([b.id]);
+  });
+
+  it("fills defaults for an old row that lacks newer fields", async () => {
+    const { default: Database } = await import("better-sqlite3");
+    const raw = new Database(path.join(process.env.DATA_DIR as string, "dm-dashboard.sqlite"));
+    raw
+      .prepare("INSERT INTO encounters (id, campaign_id, position, data) VALUES (?, ?, ?, ?)")
+      .run("encounter-legacy", "campaign-enc-legacy", 0, JSON.stringify({ id: "encounter-legacy", campaignId: "campaign-enc-legacy", name: "Old", createdAt: "2026-01-01", updatedAt: "2026-01-01" }));
+    raw.close();
+
+    expect(db.getEncounter("encounter-legacy")).toMatchObject({ name: "Old", targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
+  });
+
+  it("is deleted together with its campaign", () => {
+    const campaign = db.createCampaign({ name: "Cascade test" });
+    blank(campaign.id);
+    expect(db.listEncounters(campaign.id)).toHaveLength(1);
+    db.deleteCampaign(campaign.id);
+    expect(db.listEncounters(campaign.id)).toEqual([]);
+  });
+
+  it("follows the roster when a campaign is duplicated: setup keys move to the copied ids", () => {
+    const campaign = db.createCampaign({ name: "Duplicate test" });
+    const creature = db.createCreature({
+      campaignId: campaign.id,
+      templateName: "Ogre",
+      name: "Ogre",
+      category: "enemy",
+      ac: 11,
+      hp: 59,
+      maxHp: 59,
+      tempHp: 0,
+      speed: 40,
+      stats: { str: 19, dex: 8, con: 16, int: 5, wis: 7, cha: 7 },
+      traits: [],
+      conditions: [],
+      exhaustion: 0,
+    });
+    const encounter = blank(campaign.id, "Prepared");
+    db.updateEncounter(encounter.id, { enemies: { [creature.id]: setup.enemies["cr-1"], "gone-creature": setup.enemies["cr-1"] } });
+
+    const result = db.duplicateCampaign(campaign.id)!;
+    const copied = db.listEncounters(result.campaign.id);
+
+    expect(copied).toHaveLength(1);
+    expect(copied[0].name).toBe("Prepared");
+    expect(Object.keys(copied[0].enemies)).toEqual([result.creatures[0].id]);
+    expect(db.listEncounters(campaign.id)).toHaveLength(1);
+  });
+});

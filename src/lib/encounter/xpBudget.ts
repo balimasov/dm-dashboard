@@ -1,0 +1,123 @@
+/**
+ * XP budget per character, by character level — [Low, Moderate, High], meant
+ * to be the 2024 DMG's encounter-building table (SRD 5.2.1). The sum over the
+ * party is compared against the total XP of the enemies.
+ *
+ * UNVERIFIED: these values were entered without access to the book (the
+ * reference sites were unreachable from the build environment), and
+ * `xpBudget.test.ts` guards only their shape — completeness and ordering,
+ * not the printed numbers. Check every row against the 2024 DMG / SRD 5.2.1
+ * table before relying on the difficulty rating. Kept as plain data in one
+ * place so a correction is a one-line edit.
+ */
+export const XP_BUDGET_PER_CHARACTER: Record<number, [low: number, moderate: number, high: number]> = {
+  1: [50, 75, 100],
+  2: [100, 150, 200],
+  3: [150, 225, 400],
+  4: [250, 375, 500],
+  5: [500, 750, 1100],
+  6: [600, 1000, 1400],
+  7: [750, 1300, 1700],
+  8: [1000, 1700, 2100],
+  9: [1300, 2000, 2600],
+  10: [1600, 2300, 3100],
+  11: [1900, 2900, 4100],
+  12: [2200, 3700, 4700],
+  13: [2600, 4200, 5400],
+  14: [2900, 4900, 6200],
+  15: [3300, 5400, 7800],
+  16: [3800, 6100, 9800],
+  17: [4500, 7200, 11700],
+  18: [5000, 8700, 14200],
+  19: [5500, 10700, 17200],
+  20: [6400, 13200, 22000],
+};
+
+/** XP by Challenge Rating (the 2024 table matches the 2014 one). */
+export const XP_BY_CR: Record<string, number> = {
+  "0": 10,
+  "1/8": 25,
+  "1/4": 50,
+  "1/2": 100,
+  "1": 200,
+  "2": 450,
+  "3": 700,
+  "4": 1100,
+  "5": 1800,
+  "6": 2300,
+  "7": 2900,
+  "8": 3900,
+  "9": 5000,
+  "10": 5900,
+  "11": 7200,
+  "12": 8400,
+  "13": 10000,
+  "14": 11500,
+  "15": 13000,
+  "16": 15000,
+  "17": 18000,
+  "18": 20000,
+  "19": 22000,
+  "20": 25000,
+  "21": 33000,
+  "22": 41000,
+  "23": 50000,
+  "24": 62000,
+  "25": 75000,
+  "26": 90000,
+  "27": 105000,
+  "28": 120000,
+  "29": 135000,
+  "30": 155000,
+};
+
+/** The CRs a DM can pick from, in ascending order. */
+export const CR_OPTIONS: string[] = Object.keys(XP_BY_CR);
+
+const DECIMAL_CR: Record<string, string> = { "0.125": "1/8", "0.25": "1/4", "0.5": "1/2" };
+
+/**
+ * Normalizes `Creature.challengeRating` (free text: "1/4", "2", "5 (1,800 XP)",
+ * "None") to a key of `XP_BY_CR`, or `undefined` when it isn't a known CR.
+ */
+export function normalizeCr(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined;
+  const match = raw.trim().match(/^(\d+\/\d+|\d+(?:\.\d+)?)/);
+  if (!match) return undefined;
+  const token = DECIMAL_CR[match[1]] ?? match[1];
+  return token in XP_BY_CR ? token : undefined;
+}
+
+export type EncounterDifficulty = "Low" | "Moderate" | "High" | "Above High";
+
+export interface XpBudget {
+  low: number;
+  moderate: number;
+  high: number;
+}
+
+/** Sum of the per-character budgets for `levels` (levels outside 1–20 are ignored). */
+export function partyXpBudget(levels: number[]): XpBudget {
+  const total: XpBudget = { low: 0, moderate: 0, high: 0 };
+  for (const level of levels) {
+    const row = XP_BUDGET_PER_CHARACTER[Math.round(level)];
+    if (!row) continue;
+    total.low += row[0];
+    total.moderate += row[1];
+    total.high += row[2];
+  }
+  return total;
+}
+
+/**
+ * The 2024 DMG compares total enemy XP with the three budgets: at or under
+ * Low is Low, at or under Moderate is Moderate, at or under High is High.
+ * "Above High" is this app's label for going past the High budget — not an
+ * official category.
+ */
+export function difficultyFor(xp: number, budget: XpBudget): EncounterDifficulty {
+  if (xp <= budget.low) return "Low";
+  if (xp <= budget.moderate) return "Moderate";
+  if (xp <= budget.high) return "High";
+  return "Above High";
+}
