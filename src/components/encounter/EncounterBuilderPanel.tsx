@@ -281,7 +281,7 @@ export function EncounterBuilderPanel({
               onToggleEnemies={() => toggleBlock("enemies")}
               onOpenCombatant={jumpToCombatant}
             />
-            <ForecastBlock calc={calc} open={isOpen("forecast")} onToggle={() => toggleBlock("forecast")} />
+            <ForecastBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("forecast")} onToggle={() => toggleBlock("forecast")} />
           </>
         )}
       </div>

@@ -99,6 +99,32 @@ describe("duration", () => {
     expect(rows[rows.length - 1].enemyHpLeft).toBeGreaterThanOrEqual(0);
   });
 
+  test("the forecast stops at the round the enemies run out and tracks the party's HP too", () => {
+    const calc = calculateEncounter({ encounter: makeEncounter({ enemies }), characters: party(), creatures: [ogre("o1")] });
+    const { forecast, endRound, partyHpStart } = calc.duration;
+    expect(endRound).toBe(forecast.length);
+    expect(forecast[forecast.length - 1].enemyHpLeft).toBe(0);
+    expect(forecast.slice(0, -1).every((row) => row.enemyHpLeft > 0)).toBe(true);
+    expect(partyHpStart).toBe(party().reduce((t, c) => t + c.combat.hp, 0));
+    let previous = partyHpStart;
+    for (const row of forecast) {
+      expect(row.partyHpLeft).toBeLessThanOrEqual(previous);
+      expect(row.partyHpLeft).toBeGreaterThanOrEqual(0);
+      previous = row.partyHpLeft;
+    }
+  });
+
+  test("enemies deal less as their HP falls", () => {
+    const rows = calculateEncounter({ encounter: makeEncounter({ enemies }), characters: party(), creatures: [ogre("o1")] }).duration.forecast;
+    if (rows.length >= 2) expect(rows[1].enemyDamage).toBeLessThan(rows[0].enemyDamage + 1e-9);
+  });
+
+  test("no enemies means no forecast", () => {
+    const calc = calculateEncounter({ encounter: makeEncounter(), characters: party(), creatures: [ogre("o1")] });
+    expect(calc.duration.forecast).toEqual([]);
+    expect(calc.duration.endRound).toBeNull();
+  });
+
   test("estimateRounds interpolates within the round that finishes the fight", () => {
     expect(estimateRounds(150, [100, 100, 100])).toBeCloseTo(1.5, 5);
     expect(estimateRounds(0, [100])).toBe(0);

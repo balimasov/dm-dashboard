@@ -58,6 +58,10 @@ export interface RoundForecast {
   partyDamage: number;
   cumulative: number;
   enemyHpLeft: number;
+  /** What the enemies deal this round — their damage scaled by the share of enemy HP still standing at its start. */
+  enemyDamage: number;
+  /** The counted party's HP pool after this round (the pool follows the Fully rested / Current choice). */
+  partyHpLeft: number;
 }
 
 export interface SideTiles {
@@ -90,7 +94,12 @@ export interface EncounterCalculation {
     targetHp: number;
     hpDifference: number;
     percentOfTarget: number;
+    /** From round 1 through the round the enemies run out of HP (or a fixed cap when they never do); empty without enemies. */
     forecast: RoundForecast[];
+    /** The round the last enemy falls, or null when it does not within the forecast. */
+    endRound: number | null;
+    /** The party's HP pool when the forecast starts. */
+    partyHpStart: number;
   };
   partyTiles: SideTiles;
   enemyTiles: SideTiles;
@@ -321,13 +330,22 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   // ---- Duration
   const targetHp = partySchedule.slice(0, rounds).reduce((a, b) => a + b, 0);
   const estimatedRounds = estimateRounds(enemyHp, partySchedule);
-  const forecastLength = Math.min(8, Math.max(3, Math.max(rounds, Math.ceil(estimatedRounds)) + 1));
+  // Race: the party grinds down the enemy HP pool while the enemies — weaker as their HP falls — grind down the party's.
+  const partyHpStart = inAllies.reduce((t, a) => t + (mode === "rested" ? a.maxHp : a.hp), 0);
+  const forecast: RoundForecast[] = [];
   let cumulative = 0;
-  const forecast: RoundForecast[] = Array.from({ length: forecastLength }, (_, r) => {
+  let partyHpLeft = partyHpStart;
+  for (let r = 0; r < FORECAST_ROUNDS && enemyHp > 0; r++) {
     const partyDamage = partySchedule[r] ?? partySchedule[partySchedule.length - 1] ?? 0;
+    const enemyHpBefore = Math.max(0, enemyHp - cumulative);
     cumulative += partyDamage;
-    return { round: r + 1, partyDamage, cumulative, enemyHpLeft: Math.max(0, enemyHp - cumulative) };
-  });
+    const enemyDamage = (enemySchedule[r] ?? enemySchedule[enemySchedule.length - 1] ?? 0) * (enemyHpBefore / enemyHp);
+    partyHpLeft = Math.max(0, partyHpLeft - enemyDamage);
+    const enemyHpLeft = Math.max(0, enemyHp - cumulative);
+    forecast.push({ round: r + 1, partyDamage, cumulative, enemyHpLeft, enemyDamage, partyHpLeft });
+    if (enemyHpLeft === 0) break;
+  }
+  const endRound = forecast.length > 0 && forecast[forecast.length - 1].enemyHpLeft === 0 ? forecast.length : null;
 
   // ---- Focus fire and tiles
   const enemyInstances = inEnemies.flatMap((e) => Array.from({ length: e.count }, () => e.perRound));
@@ -355,6 +373,8 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
       hpDifference: enemyHp - targetHp,
       percentOfTarget: targetHp > 0 ? Math.round((enemyHp / targetHp) * 100) : 0,
       forecast,
+      endRound,
+      partyHpStart,
     },
     partyTiles: {
       opening: partyTotals.opening,
