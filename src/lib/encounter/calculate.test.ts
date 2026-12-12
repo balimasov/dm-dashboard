@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { calculateEncounter, estimateRounds } from "./calculate";
 import { makeAttack, makeCharacter, makeCreature, makeEncounter, makeTrait } from "./encounterTestUtils";
-import { recommend } from "./recommendations";
 
 const club = makeTrait({ name: "Greatclub", attack: { attackType: "melee", attackBonus: 6, damage: [{ dice: "2d8 +4", damageType: "bludgeoning" }] } });
 
@@ -120,38 +119,6 @@ describe("focus fire", () => {
   test("no one is at risk against a harmless enemy", () => {
     const calc = calculateEncounter({ encounter: makeEncounter(), characters: party(), creatures: [] });
     expect(calc.alliesAtRisk).toEqual([]);
-  });
-});
-
-describe("recommendations", () => {
-  const include = { included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1 };
-
-  test("suggests changing enemy HP when the fight would not last the wanted rounds, with a preview that moves toward it", () => {
-    const input = { encounter: makeEncounter({ targetRounds: 6, enemies: { o1: include } }), characters: party(), creatures: [ogre("o1")] };
-    const calc = calculateEncounter(input);
-    const hp = recommend(input, calc).find((r) => r.id === "hp")!;
-    expect(hp.title).toMatch(/Increase enemy HP/);
-    expect(Math.abs(hp.preview!.duration.estimatedRounds - 6)).toBeLessThan(Math.abs(calc.duration.estimatedRounds - 6));
-    const applied = hp.apply!(input.encounter);
-    expect(applied.enemies.o1.hpPercent).toBeGreaterThan(100);
-    expect(input.encounter.enemies.o1.hpPercent).toBe(100);
-  });
-
-  test("proposes a cheap extra enemy when the enemy side gets fewer turns", () => {
-    const minion = makeCreature({ id: "m", name: "Minion", traits: [club], challengeRating: "1/8" });
-    const input = { encounter: makeEncounter({ enemies: { o1: include } }), characters: party(), creatures: [ogre("o1"), minion] };
-    const economy = recommend(input, calculateEncounter(input)).find((r) => r.id === "economy")!;
-    expect(economy.title).toBe("Add 3 Minion");
-    expect(economy.apply!(input.encounter).enemies.m).toMatchObject({ included: true, count: 3 });
-  });
-
-  test("warns, without changing anything, when an enemy is immune to the party's damage type", () => {
-    const fireProof = ogre("o1", { damageImmunities: "fire, poison" });
-    const mage = makeCharacter({ id: "m", attacks: [makeAttack({ damageType: "Fire" })] });
-    const input = { encounter: makeEncounter({ enemies: { o1: include } }), characters: [mage], creatures: [fireProof] };
-    const rec = recommend(input, calculateEncounter(input)).find((r) => r.id === "immunity")!;
-    expect(rec.apply).toBeUndefined();
-    expect(rec.title).toMatch(/immune to fire/);
   });
 });
 

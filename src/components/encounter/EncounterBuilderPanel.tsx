@@ -5,7 +5,6 @@ import { useEncounters } from "@/hooks/useEncounters";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { AllyKind, calculateEncounter } from "@/lib/encounter/calculate";
 import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
-import { Recommendation, recommend } from "@/lib/encounter/recommendations";
 import { Character, Creature, CustomConditionTemplate, Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types";
 import { CharacterDetailsModal } from "@/components/CharacterDetailsModal";
 import { CreatureDetailsModal } from "@/components/CreatureDetailsModal";
@@ -61,7 +60,6 @@ export function EncounterBuilderPanel({
   const [savedJson, setSavedJson] = useState("");
   const [tab, setTab] = useState<CombatantTab>("character");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState<Array<Recommendation["id"]>>([]);
   const [closedBlocks, setClosedBlocks] = useState<Record<string, boolean>>({});
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,7 +82,6 @@ export function EncounterBuilderPanel({
     setDraft(structuredClone(encounter));
     setSavedJson(serialize(encounter));
     setEditingId(null);
-    setDismissed([]);
     setRenaming(false);
     setError(null);
   }, []);
@@ -109,10 +106,6 @@ export function EncounterBuilderPanel({
   }, []);
 
   const calc = useMemo(() => (draft ? calculateEncounter({ encounter: draft, characters, creatures }) : null), [draft, characters, creatures]);
-  const recommendations = useMemo(
-    () => (draft && calc ? recommend({ encounter: draft, characters, creatures }, calc).filter((r) => !dismissed.includes(r.id)) : []),
-    [draft, calc, characters, creatures, dismissed]
-  );
   const summaries = useMemo(
     () => Object.fromEntries((encounters ?? []).map((e) => [e.id, calculateEncounter({ encounter: e, characters, creatures })])),
     [encounters, characters, creatures]
@@ -255,6 +248,7 @@ export function EncounterBuilderPanel({
             </div>
 
             <DifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
+            <KeyMetricsBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("metrics")} onToggle={() => toggleBlock("metrics")} />
             <EncounterSetupBlock
               draft={draft}
               calc={calc}
@@ -277,19 +271,6 @@ export function EncounterBuilderPanel({
               onOpenCard={(kind, id) => setViewing({ kind, id })}
               open={isOpen("setup")}
               onToggle={() => toggleBlock("setup")}
-            />
-            <KeyMetricsBlock
-              calc={calc}
-              targetRounds={draft.targetRounds}
-              recommendations={recommendations}
-              onApply={(rec) => {
-                if (!rec.apply) return;
-                setDraft(rec.apply(draft));
-                setDismissed([]);
-              }}
-              onDismiss={(id) => setDismissed((d) => [...d, id])}
-              open={isOpen("metrics")}
-              onToggle={() => toggleBlock("metrics")}
             />
             <DamageAnalysisBlocks
               calc={calc}
