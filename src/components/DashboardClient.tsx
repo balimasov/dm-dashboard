@@ -29,6 +29,7 @@ import { CoinsPanel, InventoryOverview } from "@/components/InventoryOverview";
 import { PartyToolkit } from "@/components/PartyToolkit";
 import { QuickLinksButton } from "@/components/QuickLinksButton";
 import { DiceRollerFab } from "@/components/DiceRollerFab";
+import { EncounterBuilderFab } from "@/components/encounter/EncounterBuilderFab";
 import { RemindersFab } from "@/components/RemindersFab";
 import { RemindersPanel } from "@/components/RemindersPanel";
 import { RosterManagerModal, type RosterTab } from "@/components/RosterManagerModal";
@@ -828,6 +829,17 @@ export function DashboardClient({
 
       {!hideFabsForDetails && (
         <DiceRollerFab campaignId={campaign.id} hasQuickLinks={hasQuickLinks} hasReminders={hasReminders} />
+      )}
+
+      {/* DM-only: the calculator is built from enemy stat blocks a player never receives (see `creatures` above).
+          Stacks directly above the dice roller, which always renders — hence the `+ 1` below it. */}
+      {!hideFabsForDetails && isDm && (
+        <EncounterBuilderFab
+          campaignId={campaign.id}
+          characters={characters}
+          creatures={creatures}
+          slotsBelow={Number(hasQuickLinks) + Number(hasReminders) + 1}
+        />
       )}
 
       <div id="section-party-toolkit" className="scroll-mt-[130px]">

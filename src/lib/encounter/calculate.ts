@@ -68,7 +68,7 @@ export interface EncounterCalculation {
     /** Levels of the counted player characters the budget was built from. */
     levels: number[];
   };
-  party: SideTotals & { hp: number; maxHp: number; pool: number; turns: number; damageTypes: string[] };
+  party: SideTotals & { hp: number; maxHp: number; pool: number; turns: number; damageTypes: string[]; averageAc: number };
   enemy: SideTotals & { creatures: number; hp: number; turns: number; averageAc: number };
   duration: {
     estimatedRounds: number;
@@ -299,7 +299,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
     allies,
     enemies,
     official: { xp, budget, difficulty: difficultyFor(xp, budget), percentOfHigh: budget.high > 0 ? Math.round((xp / budget.high) * 100) : 0, levels },
-    party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))] },
+    party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))], averageAc: allyContext.armorClass },
     enemy: { ...enemyTotals, creatures: enemyCount, hp: enemyHp, turns: enemyCount + legendaryTurns, averageAc: enemyContext.armorClass },
     duration: {
       estimatedRounds,
