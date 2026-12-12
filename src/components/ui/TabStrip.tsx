@@ -32,11 +32,14 @@ export function TabStrip<T extends string>({
   current,
   onChange,
   className = "",
+  scrollIntoViewOnChange = true,
 }: {
   tabs: TabDef<T>[];
   current: T | undefined;
   onChange: (key: T) => void;
   className?: string;
+  /** Off for a strip inside a panel that scrolls on its own and whose tabs swap similarly sized content (the Encounter Builder's combatant tables) — there, jumping to the strip on every click only yanks the view. */
+  scrollIntoViewOnChange?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const previousCurrent = useRef(current);
@@ -64,11 +67,11 @@ export function TabStrip<T extends string>({
   // tall modal, right as it mounted. Comparing values instead is idempotent
   // across any number of same-value re-invocations, mount-time or not.
   useEffect(() => {
-    if (previousCurrent.current !== current) {
+    if (scrollIntoViewOnChange && previousCurrent.current !== current) {
       containerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
     }
     previousCurrent.current = current;
-  }, [current]);
+  }, [current, scrollIntoViewOnChange]);
 
   if (tabs.length <= 1) return null;
   return (

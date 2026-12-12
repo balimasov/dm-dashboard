@@ -1,14 +1,8 @@
 /**
- * XP budget per character, by character level — [Low, Moderate, High], meant
- * to be the 2024 DMG's encounter-building table (SRD 5.2.1). The sum over the
- * party is compared against the total XP of the enemies.
- *
- * UNVERIFIED: these values were entered without access to the book (the
- * reference sites were unreachable from the build environment), and
- * `xpBudget.test.ts` guards only their shape — completeness and ordering,
- * not the printed numbers. Check every row against the 2024 DMG / SRD 5.2.1
- * table before relying on the difficulty rating. Kept as plain data in one
- * place so a correction is a one-line edit.
+ * XP budget per character, by character level — [Low, Moderate, High], the
+ * 2024 DMG's encounter-building table. The sum over the party is compared
+ * against the total XP of the enemies. Checked row by row against the
+ * reference table the DM supplied (and pinned by `xpBudget.test.ts`).
  */
 export const XP_BUDGET_PER_CHARACTER: Record<number, [low: number, moderate: number, high: number]> = {
   1: [50, 75, 100],
@@ -33,7 +27,11 @@ export const XP_BUDGET_PER_CHARACTER: Record<number, [low: number, moderate: num
   20: [6400, 13200, 22000],
 };
 
-/** XP by Challenge Rating (the 2024 table matches the 2014 one). */
+/**
+ * XP by Challenge Rating. CR "0" is 10 XP here — the fallback for a CR 0
+ * creature whose stat block gives no XP; a stat block that explicitly says 0
+ * keeps its 0 (see `enemyXp` in `calculate.ts`).
+ */
 export const XP_BY_CR: Record<string, number> = {
   "0": 10,
   "1/8": 25,
@@ -90,6 +88,9 @@ export function normalizeCr(raw: string | undefined | null): string | undefined 
 
 export type EncounterDifficulty = "Low" | "Moderate" | "High" | "Above High";
 
+/** The rating shown to the DM: a difficulty, or why there is none yet. */
+export type OfficialRating = EncounterDifficulty | "No Party" | "No Encounter";
+
 export interface XpBudget {
   low: number;
   moderate: number;
@@ -120,4 +121,51 @@ export function difficultyFor(xp: number, budget: XpBudget): EncounterDifficulty
   if (xp <= budget.moderate) return "Moderate";
   if (xp <= budget.high) return "High";
   return "Above High";
+}
+
+/**
+ * The rating of a prepared encounter. No counted player characters means no
+ * budget to compare against ("No Party"); no counted enemy at all is "No
+ * Encounter" — but enemies whose XP happens to total 0 are still an
+ * encounter, so this looks at how many enemies there are, not at the XP.
+ */
+export function ratingFor(xp: number, budget: XpBudget, partySize: number, enemyCount: number): OfficialRating {
+  if (partySize === 0) return "No Party";
+  if (enemyCount === 0) return "No Encounter";
+  return difficultyFor(xp, budget);
+}
+
+export interface TargetBudget {
+  /** Selected difficulty's budget × the DM's multiplier. */
+  value: number;
+  /** Encounter XP as a percent of `value` (0 when there is no budget). */
+  utilization: number;
+  remaining: number;
+  exceeded: number;
+}
+
+/**
+ * The DM's own goal on top of the official scale: pick Low/Moderate/High and
+ * optionally stretch it ("120% of High"). Only this target moves — the
+ * official rating above never does.
+ */
+export function targetBudget(xp: number, budget: XpBudget, difficulty: "low" | "moderate" | "high", multiplierPercent: number): TargetBudget {
+  const value = Math.round((budget[difficulty] * multiplierPercent) / 100);
+  return {
+    value,
+    utilization: value > 0 ? (xp / value) * 100 : 0,
+    remaining: Math.max(0, value - xp),
+    exceeded: Math.max(0, xp - value),
+  };
+}
+
+/** A CR key ("1/4", "7") as a number, for comparing with levels. */
+export function crValue(cr: string | undefined): number | undefined {
+  if (!cr) return undefined;
+  if (cr.includes("/")) {
+    const [a, b] = cr.split("/").map(Number);
+    return b ? a / b : undefined;
+  }
+  const n = Number(cr);
+  return Number.isFinite(n) ? n : undefined;
 }

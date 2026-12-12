@@ -594,6 +594,13 @@ describe("encounterCreateSchema", () => {
 describe("encounterUpdateSchema", () => {
   const enemy = { included: true, count: 2, hpPercent: 80, acDelta: 1, damageMultiplier: 1.5, crOverride: "3" };
 
+  it("accepts the target difficulty, a multiplier and an XP override, and rejects bad ones", () => {
+    expect(encounterUpdateSchema.safeParse({ targetDifficulty: "moderate", budgetMultiplier: 120, enemies: { a: { ...enemy, xpOverride: 3000 } } }).success).toBe(true);
+    expect(encounterUpdateSchema.safeParse({ targetDifficulty: "deadly" }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ budgetMultiplier: 0 }).success).toBe(false);
+    expect(encounterUpdateSchema.safeParse({ enemies: { a: { ...enemy, xpOverride: -1 } } }).success).toBe(false);
+  });
+
   it("accepts a partial update with both setup maps", () => {
     const result = encounterUpdateSchema.safeParse({
       name: "Ford",

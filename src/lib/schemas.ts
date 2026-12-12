@@ -413,6 +413,7 @@ const encounterEnemySetupSchema = z.object({
   acDelta: z.number().min(-30).max(30),
   damageMultiplier: z.number().min(0).max(10),
   crOverride: z.string().max(10).optional(),
+  xpOverride: z.number().int().min(0).max(1_000_000).optional(),
   attack: attackRoutineOverrideSchema.optional(),
 });
 
@@ -428,6 +429,8 @@ export const encounterUpdateSchema = z
     name: z.string().trim().min(1).max(80),
     targetRounds: z.number().int().min(1).max(10),
     resourceMode: z.enum(["rested", "current"]),
+    targetDifficulty: z.enum(["low", "moderate", "high"]),
+    budgetMultiplier: z.number().int().min(10).max(500),
     allies: z.record(z.string(), encounterAllySetupSchema),
     enemies: z.record(z.string(), encounterEnemySetupSchema),
   })

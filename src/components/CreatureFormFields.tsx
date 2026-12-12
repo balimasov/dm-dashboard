@@ -201,7 +201,7 @@ export function CreatureFormFields({
               onChange={(e) => onChange({ challengeRating: e.target.value })}
             />
           </Field>
-          <Field label="Experience Points">
+          <Field label={value.category === "enemy" ? "Experience Points *" : "Experience Points"} hint={value.category === "enemy" ? "Required for enemies — the Encounter Builder prices the fight from it." : undefined}>
             <input
               className={`${inputCls} w-full`}
               placeholder="18000"

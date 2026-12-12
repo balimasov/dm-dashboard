@@ -5,7 +5,7 @@ import { MoreMenu, MORE_MENU_ITEM_CLASS } from "@/components/ui/MoreMenu";
 import { LIST_ROW_TITLE_CLS, MUTED_BODY_CLS } from "@/components/ui/typography";
 import { EncounterCalculation } from "@/lib/encounter/calculate";
 import { Encounter } from "@/lib/types";
-import { DIFFICULTY_TEXT_CLS } from "./OfficialDifficultyBlock";
+import { RATING_TEXT_CLS } from "./OfficialDifficultyBlock";
 import { num } from "./format";
 
 /**
@@ -54,7 +54,7 @@ export function EncountersList({
                   </button>
                   {calc && (
                     <p className={MUTED_BODY_CLS}>
-                      <span className={`font-semibold ${DIFFICULTY_TEXT_CLS[calc.official.difficulty]}`}>{calc.official.difficulty}</span> · {num(calc.official.xp)} XP · {calc.enemy.creatures} {calc.enemy.creatures === 1 ? "creature" : "creatures"} · {encounter.targetRounds} {encounter.targetRounds === 1 ? "round" : "rounds"}
+                      <span className={`font-semibold ${RATING_TEXT_CLS[calc.official.difficulty]}`}>{calc.official.difficulty}</span> · {num(calc.official.xp)} XP · {calc.enemy.creatures} {calc.enemy.creatures === 1 ? "creature" : "creatures"} · {encounter.targetRounds} {encounter.targetRounds === 1 ? "round" : "rounds"}
                     </p>
                   )}
                 </div>

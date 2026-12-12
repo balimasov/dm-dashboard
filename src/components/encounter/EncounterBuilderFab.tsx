@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Character, Creature } from "@/lib/types";
+import { Character, Creature, CustomConditionTemplate } from "@/lib/types";
 import { EncounterBuilderPanel } from "./EncounterBuilderPanel";
 
 /**
@@ -20,8 +20,11 @@ const BOTTOM_BY_SLOTS_BELOW = ["bottom-5", "bottom-20", "bottom-[8.75rem]", "bot
  * DM-only at the mount site: the calculator works with enemy stat blocks a
  * player must not see.
  *
- * `z-[60]` for the button and the panel, the same tier the dice roller uses
- * so both stay above an open details `Modal`. The button only ever opens:
+ * The button is `z-[60]` like the dice roller's, so it stays reachable above
+ * an open card. The panel itself stays on `FloatingPanel`'s default tier (not
+ * the dice roller's `z-[60]`): the character/creature cards it opens are
+ * panels of that same default tier and must be able to come to the front of
+ * it, and the edit modals they open (`z-50`) must still sit above both. The button only ever opens:
  * closing goes through the panel's own close/Esc, which asks before
  * discarding unsaved changes — a second click here toggling it shut would
  * skip that.
@@ -30,11 +33,20 @@ export function EncounterBuilderFab({
   campaignId,
   characters,
   creatures,
+  onUpdateCharacter,
+  onUpdateCreature,
+  customConditionLibrary,
+  onCustomConditionLibraryChange,
   slotsBelow,
 }: {
   campaignId: string;
   characters: Character[];
   creatures: Creature[];
+  /** The dashboard's own update callbacks — the cards the builder opens save through them, exactly like the dashboard's cards. */
+  onUpdateCharacter: (id: string, updates: Partial<Character>) => void;
+  onUpdateCreature: (id: string, updates: Partial<Creature>) => void;
+  customConditionLibrary: CustomConditionTemplate[];
+  onCustomConditionLibraryChange: (library: CustomConditionTemplate[]) => void;
   slotsBelow: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -54,7 +66,15 @@ export function EncounterBuilderFab({
         </button>
       </div>
 
-      {open && <EncounterBuilderPanel campaignId={campaignId} characters={characters} creatures={creatures} onClose={() => setOpen(false)} zIndexClassName="z-[60]" />}
+      {open && <EncounterBuilderPanel
+          campaignId={campaignId}
+          characters={characters}
+          creatures={creatures}
+          onUpdateCharacter={onUpdateCharacter}
+          onUpdateCreature={onUpdateCreature}
+          customConditionLibrary={customConditionLibrary}
+          onCustomConditionLibraryChange={onCustomConditionLibraryChange}
+          onClose={() => setOpen(false)} />}
     </>
   );
 }

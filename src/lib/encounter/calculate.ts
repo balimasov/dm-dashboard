@@ -4,7 +4,8 @@ import { characterDamage, resourcePercent } from "./characterDamage";
 import { creatureDamage, creatureSaveBonus } from "./creatureDamage";
 import { CombatantDamage, DamageContext, FORECAST_ROUNDS, NEUTRAL_CONTEXT } from "./damageContext";
 import { allySetupFor, enemySetupFor } from "./encounterDefaults";
-import { EncounterDifficulty, XP_BY_CR, XpBudget, difficultyFor, normalizeCr, partyXpBudget } from "./xpBudget";
+import { EncounterWarning, encounterWarnings } from "./warnings";
+import { OfficialRating, TargetBudget, XP_BY_CR, XpBudget, normalizeCr, partyXpBudget, ratingFor, targetBudget } from "./xpBudget";
 
 export type AllyKind = "character" | "npc" | "companion";
 
@@ -35,6 +36,14 @@ export interface EnemyRow extends RowBase {
   cr?: string;
   crChanged: boolean;
   xpEach: number;
+  /** Where `xpEach` came from: the DM's override for this fight, the new CR's table row, the stat block's own XP, or nowhere (no XP and no CR known). */
+  xpSource: "override" | "cr" | "statblock" | "none";
+  /** The stat block itself carries no XP (enemies are expected to — the figure then falls back to the CR table). */
+  xpMissing: boolean;
+  /** Which stat block the row stands for — rows of the same template count once toward "Stat Block Complexity". */
+  statBlock: string;
+  /** A change big enough to matter to the creature's real strength (HP ±25%, AC ±2, damage ±25%, or a custom attack). */
+  statsModified: boolean;
   /** HP of one creature after the percentage tweak. */
   hpEach: number;
   baseAc: number;
@@ -63,8 +72,10 @@ export interface EncounterCalculation {
   official: {
     xp: number;
     budget: XpBudget;
-    difficulty: EncounterDifficulty;
+    difficulty: OfficialRating;
     percentOfHigh: number;
+    target: TargetBudget;
+    warnings: EncounterWarning[];
     /** Levels of the counted player characters the budget was built from. */
     levels: number[];
   };
@@ -141,10 +152,20 @@ export function estimateRounds(hp: number, schedule: number[]): number {
   return schedule.length + (hp - cumulative) / steady;
 }
 
-function enemyXp(creature: Creature, crOverride: string | undefined): { cr?: string; xp: number } {
-  const cr = crOverride ?? normalizeCr(creature.challengeRating);
-  if (cr && cr in XP_BY_CR) return { cr, xp: XP_BY_CR[cr] };
-  return { cr, xp: creature.experiencePoints ?? 0 };
+/**
+ * XP of one creature: the DM's per-fight XP wins; a re-rated CR uses that
+ * CR's table XP (not the original stat block's); otherwise the stat block's
+ * own XP is used when it states one — an explicit 0 stays 0 — and only then
+ * the table row of its CR (CR 0 → 10).
+ */
+function enemyXp(creature: Creature, crOverride: string | undefined, xpOverride: number | undefined): { cr?: string; xp: number; source: EnemyRow["xpSource"] } {
+  const baseCr = normalizeCr(creature.challengeRating);
+  const cr = crOverride ?? baseCr;
+  if (xpOverride !== undefined) return { cr, xp: xpOverride, source: "override" };
+  if (crOverride !== undefined && crOverride !== baseCr && crOverride in XP_BY_CR) return { cr, xp: XP_BY_CR[crOverride], source: "cr" };
+  if (typeof creature.experiencePoints === "number") return { cr, xp: creature.experiencePoints, source: "statblock" };
+  if (cr && cr in XP_BY_CR) return { cr, xp: XP_BY_CR[cr], source: "cr" };
+  return { cr, xp: 0, source: "none" };
 }
 
 /**
@@ -223,7 +244,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   const enemies: EnemyRow[] = enemyCreatures.map((creature): EnemyRow => {
     const setup = enemySetupFor(encounter, creature.id);
     const damage = creatureDamage(creature, allyContext, { attack: setup.attack, damageMultiplier: setup.damageMultiplier });
-    const { cr, xp } = enemyXp(creature, setup.crOverride);
+    const { cr, xp, source } = enemyXp(creature, setup.crOverride, setup.xpOverride);
     const baseCr = normalizeCr(creature.challengeRating);
     return {
       ...damage,
@@ -235,12 +256,16 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
       cr,
       crChanged: setup.crOverride !== undefined && setup.crOverride !== baseCr,
       xpEach: xp,
+      xpSource: source,
+      xpMissing: typeof creature.experiencePoints !== "number",
+      statBlock: creature.templateName || creature.id,
+      statsModified: Math.abs(setup.hpPercent - 100) >= 25 || Math.abs(setup.acDelta) >= 2 || Math.abs(setup.damageMultiplier - 1) >= 0.25 || Boolean(setup.attack),
       hpEach: Math.max(1, Math.round((creature.maxHp * setup.hpPercent) / 100)),
       ac: creature.ac + setup.acDelta,
       baseAc: creature.ac,
       legendary: creature.traits.some((t) => t.group === "legendary"),
       overridden: Boolean(setup.attack),
-      modified: setup.hpPercent !== 100 || setup.acDelta !== 0 || setup.damageMultiplier !== 1 || setup.crOverride !== undefined || Boolean(setup.attack),
+      modified: setup.hpPercent !== 100 || setup.acDelta !== 0 || setup.damageMultiplier !== 1 || setup.crOverride !== undefined || setup.xpOverride !== undefined || Boolean(setup.attack),
     };
   });
 
@@ -251,6 +276,16 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   const levels = inAllies.filter((a) => a.kind === "character" && a.level !== undefined).map((a) => a.level as number);
   const budget = partyXpBudget(levels);
   const xp = inEnemies.reduce((total, e) => total + e.xpEach * e.count, 0);
+  const enemyBodies = inEnemies.reduce((t, e) => t + e.count, 0);
+  const target = targetBudget(xp, budget, encounter.targetDifficulty, encounter.budgetMultiplier);
+  const warnings = encounterWarnings({
+    levels,
+    enemies: inEnemies,
+    xp,
+    highBudget: budget.high,
+    target,
+    targetIsHigh: encounter.targetDifficulty === "high" && encounter.budgetMultiplier === 100,
+  });
 
   // ---- Side totals
   const partySchedule = sumSchedules(inAllies.map((a) => a.schedule));
@@ -298,7 +333,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   return {
     allies,
     enemies,
-    official: { xp, budget, difficulty: difficultyFor(xp, budget), percentOfHigh: budget.high > 0 ? Math.round((xp / budget.high) * 100) : 0, levels },
+    official: { xp, budget, difficulty: ratingFor(xp, budget, levels.length, enemyBodies), percentOfHigh: budget.high > 0 ? Math.round((xp / budget.high) * 100) : 0, target, warnings, levels },
     party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))], averageAc: allyContext.armorClass },
     enemy: { ...enemyTotals, creatures: enemyCount, hp: enemyHp, turns: enemyCount + legendaryTurns, averageAc: enemyContext.armorClass },
     duration: {

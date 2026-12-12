@@ -18,6 +18,8 @@ export interface CreatureFieldSpec {
   section: string;
   kind: CreatureFieldKind;
   required: boolean;
+  /** Required only when the creature is an enemy (`category: enemy`) — the Encounter Builder prices a fight from it. */
+  requiredForEnemy?: boolean;
   /** Shown as a `#` comment above the field in the generated template. */
   doc: string;
   /** Used both in the generated template and in tests — always a realistic value, never a placeholder like "string". */
@@ -273,7 +275,7 @@ export const CREATURE_IMPORT_FIELDS: CreatureFieldSpec[] = [
     section: "Виклик і досвід",
     kind: "string",
     required: false,
-    doc: "Рівень виклику як текст, напр. \"3\", \"1/4\", \"1/2\" — лише для показу, ні на що не впливає.",
+    doc: "Рівень виклику як текст, напр. \"3\", \"1/4\", \"1/2\". Показується на картці й використовується Encounter Builder: порівнюється з рівнем партії (попередження Powerful Creature) і дає XP, якщо experiencePoints не вказано.",
     example: "3",
     includeInTemplate: true,
   },
@@ -282,7 +284,8 @@ export const CREATURE_IMPORT_FIELDS: CreatureFieldSpec[] = [
     section: "Виклик і досвід",
     kind: "number",
     required: false,
-    doc: "Досвід за перемогу — лише для показу, ні на що не впливає.",
+    requiredForEnemy: true,
+    doc: "Досвід (XP) за перемогу, число зі стат-блоку (напр. 700 для CR 3). Обов'язково для ворога (category: enemy) — за ним Encounter Builder рахує складність бою; для NPC і супутників лише показується. Нуль допустимий, якщо стат-блок прямо каже 0 XP.",
     example: 700,
     includeInTemplate: true,
   },

@@ -89,7 +89,7 @@ export function EnemyEditPanel({
         <Labeled label={row.crChanged ? "CR (changed)" : "CR"}>
           <select
             value={row.cr ?? ""}
-            onChange={(e) => onChange({ crOverride: e.target.value === baseCr ? undefined : e.target.value })}
+            onChange={(e) => onChange({ crOverride: e.target.value === baseCr ? undefined : e.target.value, xpOverride: undefined })}
             className={inputCls}
             aria-label="Challenge rating"
           >
@@ -100,6 +100,9 @@ export function EnemyEditPanel({
               </option>
             ))}
           </select>
+        </Labeled>
+        <Labeled label={row.xpSource === "override" ? "XP each (this fight)" : "XP each"}>
+          <NumberInput value={row.xpEach} min={0} max={1000000} className={`${inputCls} w-24`} onChange={(xpOverride) => onChange({ xpOverride })} />
         </Labeled>
         <Labeled label="HP %">
           <NumberInput value={setup.hpPercent} min={1} max={1000} className={`${inputCls} w-20`} onChange={(hpPercent) => onChange({ hpPercent })} />
@@ -116,6 +119,14 @@ export function EnemyEditPanel({
           </Button>
         )}
       </div>
+      {row.xpMissing && row.xpSource !== "override" && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-sm text-amber-200">
+          {row.xpSource === "none" ? "This stat block has no XP and no CR, so it counts as 0 XP. Add its Experience Points on the card." : "This stat block has no XP of its own, so the CR table is used. Add its Experience Points on the card."}
+        </p>
+      )}
+      {row.statsModified && !row.crChanged && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-sm text-amber-200">Combat stats changed but CR and XP did not. If the creature is now truly stronger or weaker, re-rate its CR above.</p>
+      )}
       {row.crChanged && <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-sm text-amber-200">CR changed: this affects the XP budget only. The creature is not stronger.</p>}
       <Gaps gaps={row.gaps} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack) => onChange({ attack })} />

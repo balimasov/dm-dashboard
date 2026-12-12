@@ -34,6 +34,15 @@ function SelectAll({ checked, indeterminate, onChange, label }: { checked: boole
   );
 }
 
+/** The combatant's name, opening its real card (details modal) on click. */
+function CardLink({ name, onOpen }: { name: string; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} title="Open card" className="rounded text-left hover:text-sky-300 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+      {name}
+    </button>
+  );
+}
+
 function EditButton({ open, onClick }: { open: boolean; onClick: () => void }) {
   return (
     <IconButton tone={open ? "accent" : "muted"} onClick={onClick} aria-label={open ? "Close editor" : "Edit"} aria-pressed={open} title={open ? "Close editor" : "Edit"}>
@@ -63,6 +72,7 @@ export function AllyTable({
   onToggle,
   onToggleAll,
   onEdit,
+  onOpenCard,
 }: {
   label: string;
   rows: AllyRow[];
@@ -71,6 +81,7 @@ export function AllyTable({
   onToggle: (id: string, included: boolean) => void;
   onToggleAll: (included: boolean) => void;
   onEdit: (id: string) => void;
+  onOpenCard: (id: string) => void;
 }) {
   const counted = rows.filter((r) => r.included);
   const sum = (pick: (r: AllyRow) => number) => counted.reduce((t, r) => t + pick(r), 0);
@@ -84,10 +95,10 @@ export function AllyTable({
             </th>
             <th className={TH}>HP</th>
             <th className={TH}>AC</th>
-            <th className={`${TH} text-left`}>Resources</th>
             <th className={TH}>Attacks</th>
             <th className={TH}>Per round</th>
             <th className={TH}>Opening round</th>
+            <th className={`${TH} text-left`}>Resources</th>
             <th className="w-8" />
           </tr>
         </thead>
@@ -106,7 +117,7 @@ export function AllyTable({
                     <Avatar src={row.avatarUrl} label={row.name} size="xs" />
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-slate-100">
-                        {row.name}
+                        <CardLink name={row.name} onOpen={() => onOpenCard(row.id)} />
                         <PartialData gaps={row.gaps} />
                       </div>
                       <div className="truncate text-xs text-slate-500">{row.subtitle}</div>
@@ -115,16 +126,16 @@ export function AllyTable({
                 </td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{row.hp}/{row.maxHp}</td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{row.ac}</td>
-                <td className={`px-2 py-1.5 ${row.included ? "" : "opacity-45"}`}><Resources percent={row.resourcePercent} /></td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{num(row.standard, 1)}</td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{num(row.perRound, 1)}</td>
                 <td className={`${TD} ${row.included ? "" : "opacity-45"}`}>{num(row.opening, 1)}</td>
+                <td className={`px-2 py-1.5 ${row.included ? "" : "opacity-45"}`}><Resources percent={row.resourcePercent} /></td>
                 <td className="px-1"><EditButton open={editingId === row.id} onClick={() => onEdit(row.id)} /></td>
               </tr>
               {editingId === row.id && (
                 <tr>
                   <td colSpan={8} className="bg-slate-950/40 px-2 py-3">
-                    <EditorFrame name={row.name} onClose={() => onEdit(row.id)}>{renderEditor(row)}</EditorFrame>
+                    <EditorFrame name={row.name} onClose={() => onEdit(row.id)} onOpenCard={() => onOpenCard(row.id)}>{renderEditor(row)}</EditorFrame>
                   </td>
                 </tr>
               )}
@@ -136,10 +147,10 @@ export function AllyTable({
             <td className="px-2 py-1.5 text-left">Counted ({counted.length})</td>
             <td className={TD}>{num(sum((r) => r.hp))}/{num(sum((r) => r.maxHp))}</td>
             <td className={TD}>{counted.length ? num(sum((r) => r.ac) / counted.length, 1) : "—"}</td>
-            <td />
             <td className={TD}>{num(sum((r) => r.standard), 1)}</td>
             <td className={TD}>{num(sum((r) => r.perRound), 1)}</td>
             <td className={TD}>{num(sum((r) => r.opening), 1)}</td>
+            <td />
             <td />
           </tr>
         </tfoot>
@@ -148,14 +159,19 @@ export function AllyTable({
   );
 }
 
-function EditorFrame({ name, onClose, children }: { name: string; onClose: () => void; children: React.ReactNode }) {
+function EditorFrame({ name, onClose, onOpenCard, children }: { name: string; onClose: () => void; onOpenCard: () => void; children: React.ReactNode }) {
   return (
     <div className="@container space-y-3">
       <div className="flex items-center justify-between gap-2">
         <b className="text-sm text-slate-100">Editing {name}</b>
-        <button type="button" onClick={onClose} className="rounded-lg border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
-          Done
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onOpenCard} className="rounded-lg border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+            Open card
+          </button>
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+            Done
+          </button>
+        </div>
       </div>
       {children}
       <div className="flex justify-end">
@@ -176,6 +192,7 @@ export function EnemyTable({
   onToggleAll,
   onCount,
   onEdit,
+  onOpenCard,
 }: {
   rows: EnemyRow[];
   editingId: string | null;
@@ -184,6 +201,7 @@ export function EnemyTable({
   onToggleAll: (included: boolean) => void;
   onCount: (id: string, count: number) => void;
   onEdit: (id: string) => void;
+  onOpenCard: (id: string) => void;
 }) {
   const counted = rows.filter((r) => r.included);
   const creatures = counted.reduce((t, r) => t + r.count, 0);
@@ -223,7 +241,7 @@ export function EnemyTable({
                       <input type="checkbox" className={checkboxCls} checked={row.included} onChange={(e) => onToggle(row.id, e.target.checked)} aria-label={`Count ${row.name}`} />
                       <Avatar src={row.avatarUrl} label={row.name} size="xs" />
                       <span className="truncate font-semibold text-slate-100">
-                        {row.name}
+                        <CardLink name={row.name} onOpen={() => onOpenCard(row.id)} />
                         {row.legendary && <span className="ml-1.5 rounded border border-pink-500/50 bg-pink-500/10 px-1 text-[10px] font-semibold text-pink-300">Legendary</span>}
                         <PartialData gaps={row.gaps} />
                       </span>
@@ -242,7 +260,7 @@ export function EnemyTable({
                 {editingId === row.id && (
                   <tr>
                     <td colSpan={10} className="bg-slate-950/40 px-2 py-3">
-                      <EditorFrame name={row.name} onClose={() => onEdit(row.id)}>{renderEditor(row)}</EditorFrame>
+                      <EditorFrame name={row.name} onClose={() => onEdit(row.id)} onOpenCard={() => onOpenCard(row.id)}>{renderEditor(row)}</EditorFrame>
                     </td>
                   </tr>
                 )}

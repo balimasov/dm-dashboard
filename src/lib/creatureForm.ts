@@ -94,7 +94,7 @@ function cleanSavingThrowsOrClear(savingThrows: Partial<AbilityScores>): Partial
   return cleanSavingThrows(savingThrows) ?? null;
 }
 
-function parseOptionalNumber(text: string): number | undefined {
+export function parseOptionalNumber(text: string): number | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   const n = Number(trimmed);

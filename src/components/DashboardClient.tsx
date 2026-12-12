@@ -838,6 +838,10 @@ export function DashboardClient({
           campaignId={campaign.id}
           characters={characters}
           creatures={creatures}
+          onUpdateCharacter={updateCharacter}
+          onUpdateCreature={updateCreature}
+          customConditionLibrary={customConditionLibrary}
+          onCustomConditionLibraryChange={updateCustomConditionLibrary}
           slotsBelow={Number(hasQuickLinks) + Number(hasReminders) + 1}
         />
       )}

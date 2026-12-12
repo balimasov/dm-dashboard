@@ -39,6 +39,7 @@ export function EncounterSetupBlock({
   onToggleAllEnemies,
   onResetAlly,
   onResetEnemy,
+  onOpenCard,
   open,
   onToggle,
 }: {
@@ -55,6 +56,8 @@ export function EncounterSetupBlock({
   onToggleAllEnemies: (included: boolean) => void;
   onResetAlly: (id: string) => void;
   onResetEnemy: (id: string) => void;
+  /** Opens the real character/creature card — `character` for the Party tab, `creature` for NPCs, companions and enemies. */
+  onOpenCard: (kind: "character" | "creature", id: string) => void;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -89,7 +92,7 @@ export function EncounterSetupBlock({
       </div>
 
       <div className="mt-4">
-        <TabStrip tabs={tabs} current={tab} onChange={(key) => { onEdit(null); onTab(key); }} className="mb-3" />
+        <TabStrip tabs={tabs} current={tab} onChange={(key) => { onEdit(null); onTab(key); }} className="mb-3" scrollIntoViewOnChange={false} />
         {tab === "enemy" ? (
           <EnemyTable
             rows={calc.enemies}
@@ -98,6 +101,7 @@ export function EncounterSetupBlock({
             onToggleAll={onToggleAllEnemies}
             onCount={(id, count) => onEnemy(id, { count })}
             onEdit={toggleEdit}
+            onOpenCard={(id) => onOpenCard("creature", id)}
             renderEditor={(row) => (
               <EnemyEditPanel row={row} setup={enemySetupFor(draft, row.id)} armorClass={calc.party.averageAc} onChange={(changes) => onEnemy(row.id, changes)} onReset={() => onResetEnemy(row.id)} />
             )}
@@ -110,6 +114,7 @@ export function EncounterSetupBlock({
             onToggle={(id, included) => onAlly(id, { included })}
             onToggleAll={(included) => onToggleAllAllies(tab, included)}
             onEdit={toggleEdit}
+            onOpenCard={(id) => onOpenCard(tab === "character" ? "character" : "creature", id)}
             renderEditor={(row) => (
               <AllyEditPanel row={row} setup={allySetupFor(draft, row.id)} armorClass={calc.enemy.averageAc} onChange={(changes) => onAlly(row.id, changes)} onReset={() => onResetAlly(row.id)} />
             )}

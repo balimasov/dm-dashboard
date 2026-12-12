@@ -3,6 +3,33 @@ import { parseCreatureImportYaml } from "./creatureImportParser";
 import { buildCreatureImportTemplate } from "./creatureImportTemplate";
 import { markdownToHtml } from "./journal";
 
+describe("experiencePoints for enemies", () => {
+  const base = (category: string, xp: string) =>
+    `templateName: Ogre\ncategory: ${category}\nac: 11\nmaxHp: 59\nspeed: 40\nstats: { str: 19, dex: 8, con: 16, int: 5, wis: 7, cha: 7 }\n${xp}`;
+
+  test("an enemy without experiencePoints is rejected", () => {
+    const outcome = parseCreatureImportYaml(base("enemy", ""));
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.errors.join(" ")).toContain("experiencePoints");
+  });
+
+  test("an enemy with XP — including an explicit 0 — is accepted", () => {
+    expect(parseCreatureImportYaml(base("enemy", "experiencePoints: 450")).ok).toBe(true);
+    const zero = parseCreatureImportYaml(base("enemy", "experiencePoints: 0"));
+    expect(zero.ok).toBe(true);
+    if (zero.ok) expect(zero.result.input.experiencePoints).toBe(0);
+  });
+
+  test("an NPC or companion may omit it", () => {
+    expect(parseCreatureImportYaml(base("npc", "")).ok).toBe(true);
+    expect(parseCreatureImportYaml(base("companion", "")).ok).toBe(true);
+  });
+
+  test("the generated template marks it as required for enemies", () => {
+    expect(buildCreatureImportTemplate()).toContain("(обов'язково для category: enemy)");
+  });
+});
+
 describe("creature import template round-trip", () => {
   test("the generated template parses back into the exact example values with no errors", () => {
     const outcome = parseCreatureImportYaml(buildCreatureImportTemplate());

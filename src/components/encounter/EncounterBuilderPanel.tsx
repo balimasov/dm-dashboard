@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useEncounters } from "@/hooks/useEncounters";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { AllyKind, calculateEncounter } from "@/lib/encounter/calculate";
 import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
 import { Recommendation, recommend } from "@/lib/encounter/recommendations";
-import { Character, Creature, Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types";
+import { Character, Creature, CustomConditionTemplate, Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types";
+import { CharacterDetailsModal } from "@/components/CharacterDetailsModal";
+import { CreatureDetailsModal } from "@/components/CreatureDetailsModal";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { FloatingPanel } from "@/components/ui/FloatingPanel";
@@ -22,7 +24,7 @@ import { OfficialDifficultyBlock } from "./OfficialDifficultyBlock";
 
 /** The part of an encounter the Save button persists — what "unsaved changes" is measured against. */
 function serialize(e: Encounter): string {
-  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, allies: e.allies, enemies: e.enemies });
+  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, targetDifficulty: e.targetDifficulty, budgetMultiplier: e.budgetMultiplier, allies: e.allies, enemies: e.enemies });
 }
 
 const TAB_OF_KIND: Record<AllyKind, CombatantTab> = { character: "character", npc: "npc", companion: "companion" };
@@ -39,14 +41,20 @@ export function EncounterBuilderPanel({
   campaignId,
   characters,
   creatures,
+  onUpdateCharacter,
+  onUpdateCreature,
+  customConditionLibrary,
+  onCustomConditionLibraryChange,
   onClose,
-  zIndexClassName,
 }: {
   campaignId: string;
   characters: Character[];
   creatures: Creature[];
+  onUpdateCharacter: (id: string, updates: Partial<Character>) => void;
+  onUpdateCreature: (id: string, updates: Partial<Creature>) => void;
+  customConditionLibrary: CustomConditionTemplate[];
+  onCustomConditionLibraryChange: (library: CustomConditionTemplate[]) => void;
   onClose: () => void;
-  zIndexClassName: string;
 }) {
   const { encounters, loadError, addEncounter, updateEncounter, duplicateEncounter, removeEncounter } = useEncounters(campaignId);
   const [draft, setDraft] = useState<Encounter | null>(null);
@@ -58,6 +66,11 @@ export function EncounterBuilderPanel({
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The card opened from a row. Looked up live from the dashboard's own lists on every render, so edits made inside
+  // the card (HP, stat block...) flow straight back into the numbers here.
+  const [viewing, setViewing] = useState<{ kind: "character" | "creature"; id: string } | null>(null);
+  const viewedCharacter = viewing?.kind === "character" ? characters.find((c) => c.id === viewing.id) : undefined;
+  const viewedCreature = viewing?.kind === "creature" ? creatures.find((c) => c.id === viewing.id) : undefined;
 
   const dirty = draft !== null && serialize(draft) !== savedJson;
 
@@ -105,11 +118,6 @@ export function EncounterBuilderPanel({
     [encounters, characters, creatures]
   );
 
-  // Jumping from a damage bar opens that combatant's editor; bring it into view once it has rendered.
-  useEffect(() => {
-    if (editingId) document.getElementById(`enc-row-${editingId}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [editingId]);
-
   const patch = (changes: Partial<Encounter>) => setDraft((d) => (d ? { ...d, ...changes } : d));
   const patchAlly = (id: string, changes: Partial<EncounterAllySetup>) =>
     setDraft((d) => (d ? { ...d, allies: { ...d.allies, [id]: { ...allySetupFor(d, id), ...changes } } } : d));
@@ -145,7 +153,7 @@ export function EncounterBuilderPanel({
       if (!draft) return;
       setSaving(true);
       try {
-        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, allies: draft.allies, enemies: draft.enemies });
+        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, targetDifficulty: draft.targetDifficulty, budgetMultiplier: draft.budgetMultiplier, allies: draft.allies, enemies: draft.enemies });
         setSavedJson(serialize(saved));
       } finally {
         setSaving(false);
@@ -182,13 +190,15 @@ export function EncounterBuilderPanel({
     setClosedBlocks((c) => ({ ...c, setup: false }));
     setTab(target);
     setEditingId(id);
+    // Only a jump from a damage bar scrolls — the row has to have rendered (and the Setup block opened) first.
+    setTimeout(() => document.getElementById(`enc-row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 0);
   }
 
   return (
+    <>
     <FloatingPanel
       onClose={guardedClose}
       storageKey="encounter-builder"
-      zIndexClassName={zIndexClassName}
       initialWidth={960}
       initialHeight={760}
       title={
@@ -244,7 +254,7 @@ export function EncounterBuilderPanel({
               </Button>
             </div>
 
-            <OfficialDifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
+            <OfficialDifficultyBlock calc={calc} targetDifficulty={draft.targetDifficulty} budgetMultiplier={draft.budgetMultiplier} onTarget={patch} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
             <EncounterSetupBlock
               draft={draft}
               calc={calc}
@@ -264,6 +274,7 @@ export function EncounterBuilderPanel({
               onToggleAllEnemies={toggleAllEnemies}
               onResetAlly={resetAlly}
               onResetEnemy={resetEnemy}
+              onOpenCard={(kind, id) => setViewing({ kind, id })}
               open={isOpen("setup")}
               onToggle={() => toggleBlock("setup")}
             />
@@ -294,5 +305,27 @@ export function EncounterBuilderPanel({
         )}
       </div>
     </FloatingPanel>
+
+    {viewedCharacter && (
+      <CharacterDetailsModal
+        character={viewedCharacter}
+        onClose={() => setViewing(null)}
+        onUpdate={onUpdateCharacter}
+        customConditionLibrary={customConditionLibrary}
+        onCustomConditionLibraryChange={onCustomConditionLibraryChange}
+      />
+    )}
+    {viewedCreature && (
+      <CreatureDetailsModal
+        creature={viewedCreature}
+        owner={characters.find((c) => c.id === viewedCreature.ownerCharacterId)}
+        characters={characters}
+        onClose={() => setViewing(null)}
+        onUpdate={onUpdateCreature}
+        customConditionLibrary={customConditionLibrary}
+        onCustomConditionLibraryChange={onCustomConditionLibraryChange}
+      />
+    )}
+    </>
   );
 }

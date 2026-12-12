@@ -1,21 +1,41 @@
 import { EncounterCalculation } from "@/lib/encounter/calculate";
-import { EncounterDifficulty } from "@/lib/encounter/xpBudget";
+import { OfficialRating } from "@/lib/encounter/xpBudget";
+import { EncounterTargetDifficulty } from "@/lib/types";
+import { NumberStepper } from "@/components/ui/NumberStepper";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { InfoTooltip } from "@/components/InfoTooltip";
+import { HintPanel } from "@/components/ui/HintPanel";
 import { ToolkitCard } from "@/components/ui/ToolkitCard";
 import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
 
-export const DIFFICULTY_TEXT_CLS: Record<EncounterDifficulty, string> = {
+export const RATING_TEXT_CLS: Record<OfficialRating, string> = {
   Low: "text-emerald-400",
   Moderate: "text-amber-400",
   High: "text-orange-400",
   "Above High": "text-red-400",
+  "No Party": "text-slate-500",
+  "No Encounter": "text-slate-500",
 };
 
-const DIFFICULTY_FILL_CLS: Record<EncounterDifficulty, string> = {
+const RATING_FILL_CLS: Record<OfficialRating, string> = {
   Low: "bg-emerald-500",
   Moderate: "bg-amber-500",
   High: "bg-orange-500",
   "Above High": "bg-red-500",
+  "No Party": "bg-slate-600",
+  "No Encounter": "bg-slate-600",
+};
+
+const TARGET_OPTIONS: Array<{ value: EncounterTargetDifficulty; label: string }> = [
+  { value: "low", label: "Low" },
+  { value: "moderate", label: "Moderate" },
+  { value: "high", label: "High" },
+];
+
+const NO_RATING_HINT: Partial<Record<OfficialRating, string>> = {
+  "No Party": "Count at least one player character in Encounter setup to get a budget.",
+  "No Encounter": "Count at least one enemy in Encounter setup to rate the fight.",
 };
 
 /**
@@ -26,14 +46,22 @@ const DIFFICULTY_FILL_CLS: Record<EncounterDifficulty, string> = {
  */
 export function OfficialDifficultyBlock({
   calc,
+  targetDifficulty,
+  budgetMultiplier,
+  onTarget,
   open,
   onToggle,
 }: {
   calc: EncounterCalculation;
+  targetDifficulty: EncounterTargetDifficulty;
+  budgetMultiplier: number;
+  onTarget: (changes: { targetDifficulty?: EncounterTargetDifficulty; budgetMultiplier?: number }) => void;
   open: boolean;
   onToggle: () => void;
 }) {
   const { official } = calc;
+  const { target, warnings } = official;
+  const rated = official.difficulty !== "No Party" && official.difficulty !== "No Encounter";
   const { budget } = official;
   const max = Math.max(budget.high * 1.25, official.xp * 1.08, 1);
   const pct = (value: number) => Math.min(100, (value / max) * 100);
@@ -53,16 +81,19 @@ export function OfficialDifficultyBlock({
       actions={!open ? <span className="text-xs text-slate-500">{official.difficulty} · {num(official.xp)} / {num(budget.high)} XP</span> : undefined}
     >
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <span className={`text-3xl font-bold ${DIFFICULTY_TEXT_CLS[official.difficulty]}`}>{official.difficulty}</span>
+        <div>
+          <span className={`text-3xl font-bold ${RATING_TEXT_CLS[official.difficulty]}`}>{official.difficulty}</span>
+          {!rated && <p className="mt-1 max-w-xs text-sm text-slate-500">{NO_RATING_HINT[official.difficulty]}</p>}
+        </div>
         <div className="flex flex-col items-end gap-1">
           <span className="text-xl font-bold tabular-nums text-slate-50">
             {num(official.xp)} <span className="font-semibold text-slate-400">/ {num(budget.high)} XP</span>
           </span>
-          <span className={`rounded-md px-2.5 py-0.5 text-xs font-bold text-white ${DIFFICULTY_FILL_CLS[official.difficulty]}`}>{official.percentOfHigh}% of High</span>
+          <span className={`rounded-md px-2.5 py-0.5 text-xs font-bold text-white ${RATING_FILL_CLS[official.difficulty]}`}>{official.percentOfHigh}% of High</span>
         </div>
       </div>
-      <div className="relative mb-14 mt-5 h-[18px] rounded-full border border-slate-700" style={{ background: zones }} role="img" aria-label={`${num(official.xp)} XP against the budgets`}>
-        <div className={`absolute inset-y-0 left-0 rounded-full opacity-90 ${DIFFICULTY_FILL_CLS[official.difficulty]}`} style={{ width: `${pct(official.xp)}%` }} />
+      <div className="relative mb-14 mt-10 h-[18px] rounded-full border border-slate-700" style={{ background: zones }} role="img" aria-label={`${num(official.xp)} XP against the budgets`}>
+        <div className={`absolute inset-y-0 left-0 rounded-full opacity-90 ${RATING_FILL_CLS[official.difficulty]}`} style={{ width: `${pct(official.xp)}%` }} />
         {(
           [
             ["Low", budget.low, "text-emerald-400"],
@@ -79,6 +110,44 @@ export function OfficialDifficultyBlock({
         ))}
         <span className="absolute bottom-[calc(100%+6px)] right-0 text-[13px] font-bold text-red-400">Above High</span>
       </div>
+
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-800 pt-3">
+        <div className="flex items-center gap-2.5">
+          <span className="text-[13px] text-slate-400">
+            <InfoLabel
+              label="Target"
+              description="The budget you aim for. Pick Low, Moderate or High and optionally stretch it (120% of High, for a deadlier fight). Only this target moves — the official rating above always uses the printed budgets."
+            />
+          </span>
+          <div className="w-56">
+            <SegmentedControl value={targetDifficulty} options={TARGET_OPTIONS} onChange={(value) => onTarget({ targetDifficulty: value })} />
+          </div>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="text-[13px] text-slate-400">Multiplier</span>
+          <NumberStepper value={budgetMultiplier} min={10} max={500} step={10} label="budget multiplier" onChange={(value) => onTarget({ budgetMultiplier: value })} />
+          <span className="-ml-1 text-sm text-slate-500">%</span>
+        </div>
+        <p className="text-sm tabular-nums text-slate-400">
+          <span className="font-semibold text-slate-100">{num(target.value)} XP</span> target · {num(target.utilization)}% used ·{" "}
+          {target.exceeded > 0 ? <span className="font-semibold text-red-400">{num(target.exceeded)} XP over</span> : <span>{num(target.remaining)} XP left</span>}
+        </p>
+      </div>
+
+      {warnings.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {warnings.map((w) => (
+            <li key={w.id}>
+              <InfoTooltip hoverOnly panel={<HintPanel title={w.label} description={w.text} />}>
+                <span className="inline-flex cursor-help items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-300">
+                  <span aria-hidden="true">⚠</span>
+                  {w.label}
+                </span>
+              </InfoTooltip>
+            </li>
+          ))}
+        </ul>
+      )}
     </ToolkitCard>
   );
 }

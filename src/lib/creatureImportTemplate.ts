@@ -31,7 +31,7 @@ function scalarValue(value: unknown): string {
 }
 
 function fieldBlock(field: CreatureFieldSpec): string {
-  const requiredTag = field.required ? " (обов'язково)" : "";
+  const requiredTag = field.required ? " (обов'язково)" : field.requiredForEnemy ? " (обов'язково для category: enemy)" : "";
   const doc = commentBlock(`${field.doc}${requiredTag}`);
 
   if (field.kind === "abilityScores" || field.kind === "partialAbilityScores") {

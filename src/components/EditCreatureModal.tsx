@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Character, Creature } from "@/lib/types";
 import { CreatureFormFields, CreatureFormValue } from "@/components/CreatureFormFields";
-import { creatureToFormValue, formValueToCreatureUpdates } from "@/lib/creatureForm";
+import { creatureToFormValue, formValueToCreatureUpdates, parseOptionalNumber } from "@/lib/creatureForm";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useScrollLock } from "@/hooks/useScrollLock";
 import { EntityEditModal } from "./ui/EntityEditModal";
@@ -45,7 +45,13 @@ export function EditCreatureModal({
     <EntityEditModal
       title="Edit Creature"
       onClose={onClose}
-      onSave={() => onUpdate(creature.id, formValueToCreatureUpdates(draft))}
+      onSave={() => {
+        // The Encounter Builder prices a fight from each enemy's XP, so an enemy card must state it.
+        if (draft.category === "enemy" && parseOptionalNumber(draft.experiencePoints) === undefined) {
+          throw new Error("Experience Points is required for an enemy — copy it from the stat block (0 is fine if it says 0 XP).");
+        }
+        return onUpdate(creature.id, formValueToCreatureUpdates(draft));
+      }}
       saveErrorFallback="Failed to save creature."
     >
       <CreatureFormFields value={draft} onChange={(u) => setDraft((d) => ({ ...d, ...u }))} characters={characters} />

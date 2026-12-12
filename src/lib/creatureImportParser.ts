@@ -426,6 +426,12 @@ export function parseCreatureImportYaml(text: string): CreatureImportOutcome {
     errors.push(`"category" має бути одним з: companion, enemy, npc (отримано "${String(values.category)}").`);
   }
 
+  for (const field of CREATURE_IMPORT_FIELDS) {
+    if (field.requiredForEnemy && values.category === "enemy" && values[field.key] === undefined) {
+      errors.push(`"${String(field.key)}" є обов'язковим для ворога ("category": "enemy").`);
+    }
+  }
+
   const knownKeys = new Set<string>([
     ...CREATURE_IMPORT_FIELDS.map((f): string => String(f.key)),
     "ownerCharacter",

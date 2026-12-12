@@ -155,3 +155,100 @@ describe("recommendations", () => {
     expect(rec.title).toMatch(/immune to fire/);
   });
 });
+
+describe("enemy XP rules", () => {
+  const setup = (over = {}) => ({ included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1, ...over });
+  const run = (creature: ReturnType<typeof ogre>, enemy = setup(), characters = party()) =>
+    calculateEncounter({ encounter: makeEncounter({ enemies: { [creature.id]: enemy } }), characters, creatures: [creature] });
+
+  test("the stat block's own XP wins over the CR table", () => {
+    expect(run(ogre("o1", { experiencePoints: 500 })).official.xp).toBe(500);
+  });
+
+  test("an explicit 0 XP stays 0, and 0 XP is still an encounter", () => {
+    const calc = run(ogre("o1", { challengeRating: "0", experiencePoints: 0 }));
+    expect(calc.official.xp).toBe(0);
+    expect(calc.official.difficulty).toBe("Low");
+  });
+
+  test("CR 0 without stated XP falls back to 10", () => {
+    expect(run(ogre("o1", { challengeRating: "0" })).official.xp).toBe(10);
+  });
+
+  test("a re-rated CR uses the new CR's table XP, not the stat block's", () => {
+    const calc = run(ogre("o1", { experiencePoints: 450 }), setup({ crOverride: "5" }));
+    expect(calc.official.xp).toBe(1800);
+    expect(calc.enemies[0].xpSource).toBe("cr");
+  });
+
+  test("an XP override (lair, say) beats both", () => {
+    const calc = run(ogre("o1", { experiencePoints: 450 }), setup({ crOverride: "5", xpOverride: 3000 }));
+    expect(calc.official.xp).toBe(3000);
+    expect(calc.enemies[0].xpSource).toBe("override");
+  });
+
+  test("a stat block with neither XP nor CR counts 0 and says so", () => {
+    const calc = run(ogre("o1", { challengeRating: undefined }));
+    expect(calc.enemies[0].xpSource).toBe("none");
+    expect(calc.enemies[0].xpMissing).toBe(true);
+  });
+
+  test("no counted characters is No Party; no counted enemies is No Encounter", () => {
+    expect(run(ogre("o1"), setup(), []).official.difficulty).toBe("No Party");
+    expect(calculateEncounter({ encounter: makeEncounter(), characters: party(), creatures: [ogre("o1")] }).official.difficulty).toBe("No Encounter");
+    expect(calculateEncounter({ encounter: makeEncounter(), characters: [], creatures: [] }).official.percentOfHigh).toBe(0);
+  });
+
+  test("the target budget follows the encounter's difficulty and multiplier", () => {
+    const calc = calculateEncounter({
+      encounter: makeEncounter({ targetDifficulty: "moderate", budgetMultiplier: 120, enemies: { o1: setup({ crOverride: "5" }) } }),
+      characters: party(),
+      creatures: [ogre("o1")],
+    });
+    expect(calc.official.target.value).toBe(3600);
+    expect(calc.official.target.remaining).toBe(1800);
+    expect(calc.official.difficulty).toBe("Low");
+  });
+});
+
+describe("encounter warnings", () => {
+  const setup = (over = {}) => ({ included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1, ...over });
+  const ids = (enemies: Record<string, ReturnType<typeof setup>>, creatures: ReturnType<typeof ogre>[], extra = {}) =>
+    calculateEncounter({ encounter: makeEncounter({ enemies, ...extra }), characters: party(), creatures }).official.warnings.map((w) => w.id);
+
+  test("Many Creatures: more than twice the party", () => {
+    expect(ids({ o1: setup({ count: 9 }) }, [ogre("o1", { challengeRating: "1/8" })])).toContain("many");
+    expect(ids({ o1: setup({ count: 8 }) }, [ogre("o1", { challengeRating: "1/8" })])).not.toContain("many");
+  });
+
+  test("Powerful Creature: CR above the party's average level", () => {
+    expect(ids({ o1: setup() }, [ogre("o1", { challengeRating: "7" })])).toContain("powerful");
+    expect(ids({ o1: setup() }, [ogre("o1", { challengeRating: "5" })])).not.toContain("powerful");
+  });
+
+  test("Stat Block Complexity: more than three different stat blocks", () => {
+    const four = ["a", "b", "c", "d"].map((id) => ogre(id, { templateName: `T-${id}` }));
+    const enemies = Object.fromEntries(four.map((c) => [c.id, setup()]));
+    expect(ids(enemies, four)).toContain("complexity");
+    expect(ids(Object.fromEntries(four.slice(0, 3).map((c) => [c.id, setup()])), four.slice(0, 3))).not.toContain("complexity");
+  });
+
+  test("Above High and Over Budget", () => {
+    const big = [ogre("o1", { challengeRating: "5" })];
+    expect(ids({ o1: setup({ count: 4 }) }, big)).toContain("above-high");
+    const warnings = ids({ o1: setup({ count: 2 }) }, big, { targetDifficulty: "low" });
+    expect(warnings).toContain("over-budget");
+    expect(warnings).not.toContain("above-high");
+  });
+
+  test("Modified Creature: changed stats without a CR re-rating", () => {
+    expect(ids({ o1: setup({ hpPercent: 150 }) }, [ogre("o1")])).toContain("modified");
+    expect(ids({ o1: setup({ hpPercent: 110 }) }, [ogre("o1")])).not.toContain("modified");
+    expect(ids({ o1: setup({ hpPercent: 150, crOverride: "3" }) }, [ogre("o1")])).not.toContain("modified");
+  });
+
+  test("warnings never change the XP", () => {
+    const calc = calculateEncounter({ encounter: makeEncounter({ enemies: { o1: setup({ count: 9, hpPercent: 200 }) } }), characters: party(), creatures: [ogre("o1")] });
+    expect(calc.official.xp).toBe(9 * 450);
+  });
+});
