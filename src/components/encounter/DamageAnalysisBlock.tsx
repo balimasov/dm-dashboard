@@ -1,4 +1,3 @@
-import { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
 import { AllyRow, EncounterCalculation, EnemyRow, SideTiles } from "@/lib/encounter/calculate";
 import { CreatureCategoryChip } from "@/components/ui/CreatureCategoryChip";
@@ -43,23 +42,26 @@ function enemyBar(e: EnemyRow): Bar {
   };
 }
 
-function Tile({ label, tip, value, sub }: { label: string; tip?: string; value: string; sub?: string }) {
+function Tile({ label, tip, value, sub }: { label: string; tip: string; value: string; sub: string }) {
   return (
-    <div>
-      <div className="text-[13px] text-slate-400">{tip ? <InfoLabel label={label} description={tip} /> : label}</div>
-      <div className="text-2xl font-bold tabular-nums text-slate-50">{value}</div>
-      {sub && <div className="text-xs text-slate-500">{sub}</div>}
+    <div className="min-w-0 rounded-lg bg-slate-950/50 p-2.5 @md:p-3.5">
+      <div className="truncate text-xs text-slate-400 @md:text-[13px]">
+        <InfoLabel label={label} description={tip} />
+      </div>
+      <div className="mt-1 text-xl font-bold tabular-nums text-slate-50 @md:text-2xl">{value}</div>
+      <div className="truncate text-xs text-slate-500">{sub}</div>
     </div>
   );
 }
 
-function Tiles({ tiles, tips }: { tiles: SideTiles; tips: { opening: string; focused: string; area: string } }) {
+/** The four headline figures of one side, always in one row, styled like the Key metrics tiles. `hpOf` names what burst is compared with. */
+function Tiles({ tiles, burstShare, hpOf, tips }: { tiles: SideTiles; burstShare: number; hpOf: string; tips: { opening: string; focused: string; area: string; peak: string } }) {
   return (
-    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 @xl:grid-cols-4">
-      <Tile label="Dmg · burst" tip={tips.opening} value={num(tiles.opening)} />
-      <Tile label="Dmg · focus fire" tip={tips.focused} value={num(tiles.focused)} />
-      <Tile label="Dmg · area" tip={tips.area} value={tiles.area ? num(tiles.area.damage) : "none"} sub={tiles.area?.name} />
-      <Tile label="Dmg · peak hit" value={num(tiles.strongest.damage)} sub={tiles.strongest.name} />
+    <div className="mb-3 grid grid-cols-4 gap-2 @md:gap-3">
+      <Tile label="Dmg · burst" tip={tips.opening} value={num(tiles.opening)} sub={`≈ ${num(burstShare)}% of ${hpOf} HP`} />
+      <Tile label="Dmg · focus fire" tip={tips.focused} value={num(tiles.focused)} sub="top 3 on one target" />
+      <Tile label="Dmg · area" tip={tips.area} value={tiles.area ? num(tiles.area.damage) : "none"} sub={tiles.area ? `per target · ${tiles.area.name}` : "no area attack"} />
+      <Tile label="Dmg · peak hit" tip={tips.peak} value={num(tiles.strongest.damage)} sub={tiles.strongest.name} />
     </div>
   );
 }
@@ -126,11 +128,6 @@ function Legend({ items }: { items: Array<{ cls: string; label: string; style?: 
   );
 }
 
-function Alert({ tone, children }: { tone: "danger" | "good"; children: ReactNode }) {
-  const cls = tone === "danger" ? "border-red-500/40 bg-red-950/30 text-red-200" : "border-emerald-500/40 bg-emerald-950/30 text-emerald-200";
-  return <div className={`mt-3 rounded-lg border px-3 py-1.5 text-sm ${cls}`}>{children}</div>;
-}
-
 /**
  * Per-combatant damage for each side on one shared scale (so the two sides
  * compare by eye), each followed by the same four headline figures. Only the
@@ -162,6 +159,17 @@ export function DamageAnalysisBlocks({
   return (
     <>
       <ToolkitCard title="Damage analysis · Party" collapsible={{ open: openParty, onToggle: onToggleParty }} actions={!openParty ? <span className="text-xs tabular-nums text-slate-500">Dmg · avg round {num(calc.party.perRound)} · Dmg · burst {num(calc.party.opening)}</span> : undefined}>
+        <Tiles
+          tiles={calc.partyTiles}
+          burstShare={calc.enemy.hp > 0 ? (calc.partyTiles.opening / calc.enemy.hp) * 100 : 0}
+          hpOf="enemy"
+          tips={{
+            opening: "Whole party in round 1, with every resource available.",
+            focused: "The 3 strongest attackers hit the same creature.",
+            area: "Damage per creature hit by the strongest area attack.",
+            peak: "The strongest single attack.",
+          }}
+        />
         <Legend
           items={[
             { cls: "bg-emerald-500", label: "Dmg · avg round" },
@@ -170,29 +178,22 @@ export function DamageAnalysisBlocks({
           ]}
         />
         <Bars bars={party} max={max} perRoundCls="bg-emerald-500" perRoundTextCls="text-emerald-400" onOpen={onOpenCombatant} showSpent={spent} />
-        <Tiles
-          tiles={calc.partyTiles}
-          tips={{
-            opening: "Damage in round 1 with every counted character using their big resources (smites, spells, Action Surge).",
-            focused: "The 3 strongest party attackers all hit the same creature in one round.",
-            area: "The strongest area attack of a counted character, per creature it hits.",
-          }}
-        />
-        {calc.enemiesInReach.length > 0 && <Alert tone="good"><b>Can drop in one round:</b> {calc.enemiesInReach.map((e) => `${e.name} (${e.hp} HP vs ${num(calc.partyTiles.focused)})`).join(", ")}</Alert>}
       </ToolkitCard>
 
-      <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">{calc.alliesAtRisk.length > 0 ? `${calc.alliesAtRisk.length} can drop in one round` : `Dmg · avg round ${num(calc.enemy.perRound)} · Dmg · burst ${num(calc.enemy.opening)}`}</span> : undefined}>
-        <Legend items={[{ cls: "bg-red-400", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst (shown when higher)" }]} />
-        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" perRoundTextCls="text-red-400" onOpen={onOpenCombatant} showSpent={false} />
+      <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">Dmg · avg round {num(calc.enemy.perRound)} · Dmg · burst {num(calc.enemy.opening)}</span> : undefined}>
         <Tiles
           tiles={calc.enemyTiles}
+          burstShare={calc.party.pool > 0 ? (calc.enemyTiles.opening / calc.party.pool) * 100 : 0}
+          hpOf="party"
           tips={{
-            opening: "Damage in round 1 with ambushes, big spells and breath weapons used.",
-            focused: "The 3 strongest enemy attackers all hit the same character in one round.",
-            area: "The strongest area attack, per creature it hits.",
+            opening: "All enemies in round 1: ambushes, big spells, breath weapons.",
+            focused: "The 3 strongest enemies hit the same character.",
+            area: "Damage per creature hit by the strongest area attack.",
+            peak: "The strongest single attack.",
           }}
         />
-        {calc.alliesAtRisk.length > 0 && <Alert tone="danger"><b>Can drop in one round:</b> {calc.alliesAtRisk.map((a) => `${a.name.split(" ")[0]} (${a.hp} HP vs ${num(calc.enemyTiles.focused)})`).join(", ")}</Alert>}
+        <Legend items={[{ cls: "bg-red-400", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst (shown when higher)" }]} />
+        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" perRoundTextCls="text-red-400" onOpen={onOpenCombatant} showSpent={false} />
       </ToolkitCard>
     </>
   );

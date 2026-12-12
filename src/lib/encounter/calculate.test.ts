@@ -107,18 +107,12 @@ describe("duration", () => {
 });
 
 describe("focus fire", () => {
-  test("flags the characters a round of focused enemy attacks can drop", () => {
+  test("focused enemy fire adds up the three strongest attackers", () => {
     const strong = makeTrait({ name: "Slam", attack: { attackType: "melee", attackBonus: 12, damage: [{ dice: "6d10 +10" }] } });
     const brutes = ["a", "b", "c"].map((id) => makeCreature({ id, name: `Brute ${id}`, traits: [strong], challengeRating: "5" }));
     const include = { included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1 };
     const calc = calculateEncounter({ encounter: makeEncounter({ enemies: { a: include, b: include, c: include } }), characters: party(), creatures: brutes });
-    expect(calc.alliesAtRisk).toHaveLength(4);
     expect(calc.enemyTiles.focused).toBeGreaterThan(40);
-  });
-
-  test("no one is at risk against a harmless enemy", () => {
-    const calc = calculateEncounter({ encounter: makeEncounter(), characters: party(), creatures: [] });
-    expect(calc.alliesAtRisk).toEqual([]);
   });
 });
 

@@ -94,10 +94,6 @@ export interface EncounterCalculation {
   };
   partyTiles: SideTiles;
   enemyTiles: SideTiles;
-  /** Allies the enemies' focus fire can drop in one round. */
-  alliesAtRisk: Array<{ id: string; name: string; hp: number }>;
-  /** Enemy creatures the party's focus fire can drop in one round. */
-  enemiesInReach: Array<{ id: string; name: string; hp: number }>;
 }
 
 interface SideTotals {
@@ -372,7 +368,5 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
       area: bestArea(inEnemies),
       strongest: bestHit(inEnemies, inEnemies.map((e) => e.name)),
     },
-    alliesAtRisk: enemyFocus > 0 ? inAllies.filter((a) => poolOf(a) <= enemyFocus).map((a) => ({ id: a.id, name: a.name, hp: poolOf(a) })).sort((a, b) => a.hp - b.hp) : [],
-    enemiesInReach: partyFocus > 0 ? inEnemies.filter((e) => e.hpEach <= partyFocus).map((e) => ({ id: e.id, name: e.name, hp: e.hpEach })) : [],
   };
 }
