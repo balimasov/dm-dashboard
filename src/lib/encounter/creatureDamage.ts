@@ -3,11 +3,17 @@ import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, ro
 import { CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
 import { diceAverage, parseDamage } from "./dice";
 
-const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
-const COUNT_WORD = "a|an|one|two|three|four|five|six|seven|eight|\\d+";
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  // Ukrainian homebrew stat blocks write the count in words too.
+  одну: 1, одна: 1, одне: 1, один: 1, дві: 2, два: 2, три: 3, чотири: 4, "п'ять": 5, шість: 6,
+};
+const COUNT_WORD = "a|an|one|two|three|four|five|six|seven|eight|одну|одна|одне|один|дві|два|три|чотири|п['’ʼ]ять|шість|\\d+";
+/** "attack" in English or Ukrainian (атака, атаки, атак...). */
+const ATTACK_WORD = "attacks?|атак\\p{L}*";
 
 function readCount(token: string): number {
-  return NUMBER_WORDS[token.toLowerCase()] ?? Number(token);
+  return NUMBER_WORDS[token.toLowerCase().replace(/[’ʼ]/g, "'")] ?? Number(token);
 }
 
 /** One group of identical attacks in a Multiattack; `hint` is the attack name the text gave for it, when it gave one. */
@@ -31,18 +37,18 @@ export interface MultiattackPart {
  */
 export function multiattackPlan(description: string | undefined): MultiattackPart[][] | null {
   if (!description) return null;
-  const start = description.search(/\bmakes?\b/i);
+  const start = description.search(/(?<![\p{L}])(?:makes?|здійснює|здійснюють|робить|виконує|проводить)(?![\p{L}])/iu);
   if (start < 0) return null;
-  const text = description.slice(start).split(/\b(?:replace|substitute|instead|in place of|can cast|can use)\b/i)[0];
+  const text = description.slice(start).split(/(?<![\p{L}])(?:replace|substitute|instead|in place of|can cast|can use|замість|замінити|замінює)(?![\p{L}])/iu)[0];
 
   const alternatives: MultiattackPart[][] = [];
-  for (const alternative of text.split(/\bor\b/i)) {
+  for (const alternative of text.split(/(?<![\p{L}])(?:or|або)(?![\p{L}])/iu)) {
     const withNames = [...alternative.matchAll(new RegExp(`\\b(${COUNT_WORD}|once|twice)\\s+(?:with|using)\\s+(?:its|his|her|their|the|a|an)?\\s*([\\w'’ -]+?)(?=\\s+and\\b|[,.;:]|$)`, "gi"))];
     if (withNames.length > 0) {
       alternatives.push(withNames.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() })));
       continue;
     }
-    const direct = [...alternative.matchAll(new RegExp(`\\b(${COUNT_WORD})\\s+((?:[\\w'’-]+\\s+){0,3}?)attacks?\\b`, "gi"))];
+    const direct = [...alternative.matchAll(new RegExp(`(?<![\\p{L}\\d])(${COUNT_WORD})\\s+((?:[\\p{L}'’-]+\\s+){0,3}?)(?:${ATTACK_WORD})(?![\\p{L}])`, "giu"))];
     if (direct.length > 0) alternatives.push(direct.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() || undefined })));
   }
   return alternatives.length > 0 ? alternatives : null;
@@ -112,13 +118,20 @@ function rechargeChance(recharge: string): number | null {
  */
 function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null {
   if (!trait.save || !trait.description) return null;
-  const match = trait.description.match(/\((\d+d\d+(?:\s*[+-]\s*\d+)?)\)\s*(?:([a-z]+)\s+)?damage/i);
+  // "takes 45 (13d6) fire damage", "takes 2d6 Cold damage" — or, failing both, a structured effect carrying the dice.
+  const match =
+    trait.description.match(/\((\d+d\d+(?:\s*[+-]\s*\d+)?)\)\s*(?:([a-z]+)\s+)?damage/i) ??
+    trait.description.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)\s+(?:([A-Za-z]+)\s+)?damage/i) ??
+    (() => {
+      const effect = (trait.effects ?? []).find((e) => /^\d+d\d+/.test(e.amount ?? "") && /damage|шкод/i.test(e.label ?? ""));
+      return effect ? ([effect.amount, effect.amount, ((effect.label ?? "").match(/([A-Za-z]+) damage/i) ?? [])[1]] as unknown as RegExpMatchArray) : null;
+    })();
   if (!match) return null;
   const parsed = parseDamage(match[1]);
   if (!parsed) return null;
   const fullDamage = diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
   const saved = Math.min(1, Math.max(0, (21 + ctx.saveBonus(trait.save.ability) - trait.save.dc) / 20));
-  const half = /half as much damage|half damage/i.test(trait.description) ? 0.5 : 0;
+  const half = /half as much damage|half damage|вдвічі менше|половин/i.test(trait.description) ? 0.5 : 0;
   const perTarget = fullDamage * (1 - saved + half * saved);
   const area = Boolean(trait.aoe);
   const recharge = trait.recharge ? rechargeChance(trait.recharge) : null;
@@ -136,8 +149,38 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
 }
 
 function legendaryCost(trait: CreatureTrait): number {
-  const match = `${trait.name} ${trait.description ?? ""}`.match(/costs?\s+(\d+)\s+actions?/i);
-  return match ? Math.max(1, Number(match[1])) : 1;
+  const match = `${trait.name} ${trait.description ?? ""}`.match(/costs?\s+(\d+)\s+actions?|коштує\s+(\d+)/i);
+  return match ? Math.max(1, Number(match[1] ?? match[2])) : 1;
+}
+
+/** How many legendary actions the creature has per round — from its "Legendary Actions" trait ("can take 3 legendary actions", "has one Legendary Action"); 3 when the text names no number. */
+function legendaryBudget(traits: CreatureTrait[]): number {
+  const intro = traits.find((t) => /^legendary actions?/i.test(t.name));
+  const match = intro?.description?.match(new RegExp(`(?<![\\p{L}\\d])(${COUNT_WORD})\\s+legendary\\s+actions?`, "iu"));
+  return match ? Math.max(1, readCount(match[1])) : 3;
+}
+
+/**
+ * Most damage a creature can deal with its legendary actions in one round: each option (an attack or a
+ * save-based action in the legendary list) has a damage and an action cost, and the budget is spent on the best
+ * mix — a 1-cost attack three times can beat a 2-cost one plus a 1-cost one.
+ */
+function bestLegendary(options: Array<{ name: string; damage: number; cost: number }>, budget: number): { damage: number; used: Array<{ name: string; times: number }> } {
+  const best: Array<{ damage: number; used: Map<string, number> }> = Array.from({ length: budget + 1 }, () => ({ damage: 0, used: new Map() }));
+  for (let spent = 1; spent <= budget; spent++) {
+    best[spent] = { damage: best[spent - 1].damage, used: new Map(best[spent - 1].used) };
+    for (const option of options) {
+      if (option.cost > spent) continue;
+      const before = best[spent - option.cost];
+      if (before.damage + option.damage > best[spent].damage + 1e-9) {
+        const used = new Map(before.used);
+        used.set(option.name, (used.get(option.name) ?? 0) + 1);
+        best[spent] = { damage: before.damage + option.damage, used };
+      }
+    }
+  }
+  const top = best[budget];
+  return { damage: top.damage, used: [...top.used].map(([name, times]) => ({ name, times })) };
 }
 
 export interface CreatureDamageOptions {
@@ -165,7 +208,7 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
 
   const actionAttacks = creature.traits.filter((t) => t.attack && (t.group === "action" || t.group === undefined || t.group === "trait"));
   const bonusAttacks = creature.traits.filter((t) => t.attack && t.group === "bonusAction");
-  const legendaryAttacks = creature.traits.filter((t) => t.attack && t.group === "legendary");
+  const reactionAttacks = creature.traits.filter((t) => t.attack && t.group === "reaction");
   const multiattack = creature.traits.find((t) => /^multiattack/i.test(t.name));
 
   const plan = multiattack ? multiattackPlan(multiattack.description) : null;
@@ -220,24 +263,31 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     .map((t) => routineDamage(attackRoutine(t.attack!, 1).routine, ctx.armorClass))
     .sort((a, b) => b - a)[0] ?? 0;
 
-  const saves = creature.traits
-    .map((t) => saveDamage(t, ctx))
-    .filter((s): s is SaveDamage => s !== null)
-    .sort((a, b) => b.total - a.total);
-  if (saves.length > 0) gaps.push("Save-based damage read from the description text");
+  // A save-based action belongs to one economy slot: the action, the bonus action, or the legendary list — never mixed.
+  const saveOf = (groups: Array<CreatureTrait["group"]>) =>
+    creature.traits
+      .filter((t) => groups.includes(t.group))
+      .map((t) => saveDamage(t, ctx))
+      .filter((s): s is SaveDamage => s !== null)
+      .sort((a, b) => b.total - a.total);
+  const saves = saveOf(["action", undefined, "trait"]);
+  const bonusSave = saveOf(["bonusAction"]).find((s) => s.unlimited);
+  const legendarySaves = saveOf(["legendary"]);
+  if (saves.length > 0 || bonusSave || legendarySaves.length > 0) gaps.push("Save-based damage read from the description text");
   const unlimitedSave = saves.find((s) => s.unlimited);
   const limitedSave = saves.find((s) => !s.unlimited);
 
+  const bonusDamage = Math.max(bonusAttack, bonusSave?.total ?? 0);
   const standardBase = Math.max(attackDamage, unlimitedSave?.total ?? 0);
-  const standard = standardBase + bonusAttack;
+  const standard = standardBase + bonusDamage;
 
-  let legendary = 0;
-  for (const trait of legendaryAttacks) {
-    const cost = legendaryCost(trait);
-    const each = routineDamage(attackRoutine(trait.attack!, 1).routine, ctx.armorClass);
-    legendary = Math.max(legendary, Math.floor(3 / cost) * each);
-  }
-
+  const legendaryOptions = [
+    ...creature.traits.filter((t) => t.attack && t.group === "legendary").map((t) => ({ name: t.name, damage: routineDamage(attackRoutine(t.attack!, 1).routine, ctx.armorClass), cost: legendaryCost(t) })),
+    ...legendarySaves.map((s) => ({ name: s.name, damage: s.total, cost: legendaryCost({ name: s.name, group: "legendary", description: creature.traits.find((t) => t.name === s.name)?.description }) })),
+  ];
+  const legendaryActions = legendaryBudget(creature.traits);
+  const legendaryPlan = legendaryOptions.length > 0 ? bestLegendary(legendaryOptions, legendaryActions) : { damage: 0, used: [] };
+  const legendary = legendaryPlan.damage;
   let perRound = standard + legendary;
   let opening = standard + legendary;
   if (limitedSave) {
@@ -246,8 +296,11 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     perRound += limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0;
   }
 
-  if (!bestSingle && saves.length === 0) {
-    gaps.push(creature.spellcasting ? "Spellcasting damage is not structured — set it by hand" : "No structured attack — fill the creature's mechanics or set it by hand");
+  const spellNames = (creature.spellcasting?.spellGroups ?? []).flatMap((g) => g.spells);
+  if (spellNames.length > 0) {
+    gaps.push(`Spells (${spellNames.slice(0, 3).join(", ")}${spellNames.length > 3 ? "…" : ""}) are listed without damage data and are not counted — set a figure by hand if it casts them`);
+  } else if (!bestSingle && saves.length === 0) {
+    gaps.push("No structured attack — fill the creature's mechanics or set it by hand");
   }
 
   const hits: Array<{ name: string; damage: number }> = singles.map((s) => ({ name: s.trait.name, damage: damagePerHit(s.routine) }));
@@ -279,7 +332,7 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
       : `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)`;
     sources.push({ label: routineLabel, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
   }
-  if (bonusAttack > 0) sources.push({ label: "Bonus action attack", detail: "Its best bonus-action attack, every round", standard: bonusAttack, perRound: bonusAttack, opening: bonusAttack });
+  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
   if (limitedSave) {
     const gain = Math.max(0, limitedSave.total - standardBase);
     if (gain > 0) {
@@ -292,7 +345,13 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
       });
     }
   }
-  if (legendary > 0) sources.push({ label: "Legendary actions", detail: "3 per round between turns, spent on the best attack they allow", standard: 0, perRound: legendary, opening: legendary });
+  if (legendary > 0) {
+    const spent = legendaryPlan.used.map((u) => `${u.name} ×${u.times}`).join(", ");
+    sources.push({ label: "Legendary actions", detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
+  }
+  for (const reaction of reactionAttacks) {
+    sources.push({ label: `Reaction · ${reaction.name}`, detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
+  }
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {
     sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, detail: "Your damage change for this encounter", standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });

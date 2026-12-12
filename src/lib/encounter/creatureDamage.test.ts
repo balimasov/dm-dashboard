@@ -128,8 +128,8 @@ describe("gaps", () => {
     expect(creatureDamage(makeCreature({ traits: [] }), ctx).gaps.join(" ")).toMatch(/No structured attack/);
   });
   test("a spellcaster with no structured damage points at the missing structure", () => {
-    const caster = makeCreature({ traits: [], spellcasting: { ability: "int", saveDc: 14, attackBonus: 6, spellGroups: [] } });
-    expect(creatureDamage(caster, ctx).gaps.join(" ")).toMatch(/Spellcasting/);
+    const caster = makeCreature({ traits: [], spellcasting: { ability: "int", saveDc: 14, attackBonus: 6, spellGroups: [{ label: "3rd level", spells: ["Fireball", "Counterspell"] }] } });
+    expect(creatureDamage(caster, ctx).gaps.join(" ")).toMatch(/Spells \(Fireball, Counterspell\)/);
   });
   test("an NPC or a companion is read exactly like an enemy", () => {
     const companion = makeCreature({ category: "companion", traits: [claw] });
@@ -182,5 +182,69 @@ describe("damage sources", () => {
     const d = creatureDamage(makeCreature({ traits: [claw] }), ctx, { damageMultiplier: 1.5, sustainedDamage: 30 });
     expect(d.sources.map((s) => s.label)).toEqual(expect.arrayContaining(["Damage ×1.5", "Manual correction"]));
     expect(totals(d).perRound).toBeCloseTo(30, 5);
+  });
+});
+
+describe("action economy", () => {
+  const staff = makeTrait({ name: "Staff", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "2d8 +5", damageType: "bludgeoning" }, { dice: "1d6", damageType: "cold" }] } });
+  const frost = (group: "action" | "legendary", extra = {}) =>
+    makeTrait({ name: "Frostbite", group, save: { ability: "con", dc: 15 }, description: "Одна істота виконує DC 15 Constitution Saving Throw. При провалі отримує 2d6 Cold damage.", ...extra });
+
+  test("a Multiattack written in Ukrainian is counted", () => {
+    const multi = makeTrait({ name: "Multiattack", description: "Ґелувікен здійснює дві атаки Staff. Один раз під час цього Turn може застосувати Ice Binding." });
+    expect(multiattackCount(multi.description)).toBe(2);
+    const d = creatureDamage(makeCreature({ traits: [multi, staff] }), ctx);
+    expect(d.routine?.attacks).toBe(2);
+    expect(d.gaps.join(" ")).not.toMatch(/no attack count/);
+  });
+
+  test("a replacement offer in Ukrainian is not an extra attack", () => {
+    expect(multiattackCount("The giant makes two attacks, and may replace one attack with a spell.")).toBe(2);
+    expect(multiattackCount("Здійснює дві атаки; замість однієї атаки може накласти закляття.")).toBe(2);
+  });
+
+  test("a save-based action whose dice are written without parentheses still counts", () => {
+    const d = creatureDamage(makeCreature({ traits: [frost("action")] }), ctx);
+    expect(d.standard).toBeGreaterThan(0);
+  });
+
+  test("a legendary save action is a legendary option, not a normal action", () => {
+    const d = creatureDamage(makeCreature({ traits: [staff, frost("legendary")] }), ctx);
+    const legendary = d.sources.find((s) => s.label === "Legendary actions");
+    expect(legendary).toBeDefined();
+    expect(legendary!.standard).toBe(0);
+    // The legendary option never raises the basic figure.
+    expect(d.standard).toBeCloseTo(creatureDamage(makeCreature({ traits: [staff] }), ctx).standard, 5);
+  });
+
+  test("the number of legendary actions comes from the creature's own text", () => {
+    const one = makeTrait({ name: "Legendary Actions", group: "trait", description: "The creature has one Legendary Action." });
+    const three = makeTrait({ name: "Legendary Actions", group: "trait", description: "The creature can take 3 legendary actions, choosing from the options below." });
+    const legendaryDamage = (intro: ReturnType<typeof makeTrait>) =>
+      creatureDamage(makeCreature({ traits: [staff, intro, frost("legendary")] }), ctx).sources.find((s) => s.label === "Legendary actions")!.perRound;
+    expect(legendaryDamage(three)).toBeCloseTo(3 * legendaryDamage(one), 5);
+  });
+
+  test("legendary actions are spent on the best mix for their cost", () => {
+    const cheap = makeTrait({ name: "Tail", group: "legendary", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "1d6", damageType: "bludgeoning" }] } });
+    const pricey = makeTrait({ name: "Wing Attack", group: "legendary", description: "Costs 2 Actions.", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "1d8", damageType: "bludgeoning" }] } });
+    const d = creatureDamage(makeCreature({ traits: [staff, cheap, pricey] }), ctx);
+    const row = d.sources.find((s) => s.label === "Legendary actions")!;
+    expect(row.detail).toContain("Tail ×3");
+  });
+
+  test("a reaction attack is listed but not counted", () => {
+    const riposte = makeTrait({ name: "Riposte", group: "reaction", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "2d6" }] } });
+    const base = creatureDamage(makeCreature({ traits: [staff] }), ctx);
+    const d = creatureDamage(makeCreature({ traits: [staff, riposte] }), ctx);
+    expect(d.perRound).toBeCloseTo(base.perRound, 5);
+    expect(d.sources.some((s) => s.label === "Reaction · Riposte")).toBe(true);
+  });
+
+  test("a bonus-action attack is added to, not chosen instead of, the action", () => {
+    const nip = makeTrait({ name: "Nip", group: "bonusAction", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "1d4" }] } });
+    const base = creatureDamage(makeCreature({ traits: [staff] }), ctx);
+    const d = creatureDamage(makeCreature({ traits: [staff, nip] }), ctx);
+    expect(d.standard).toBeGreaterThan(base.standard);
   });
 });

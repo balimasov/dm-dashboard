@@ -64,7 +64,7 @@ function Tiles({ tiles, tips }: { tiles: SideTiles; tips: { opening: string; foc
   );
 }
 
-function Bars({ bars, max, perRoundCls, onOpen, showSpent }: { bars: Bar[]; max: number; perRoundCls: string; onOpen: (tab: CombatantTab, id: string) => void; showSpent: boolean }) {
+function Bars({ bars, max, perRoundCls, perRoundTextCls, onOpen, showSpent }: { bars: Bar[]; max: number; perRoundCls: string; perRoundTextCls: string; onOpen: (tab: CombatantTab, id: string) => void; showSpent: boolean }) {
   if (bars.length === 0) return <p className="py-2 text-sm text-slate-600">Nobody is counted in Encounter setup.</p>;
   return (
     <ul>
@@ -81,8 +81,15 @@ function Bars({ bars, max, perRoundCls, onOpen, showSpent }: { bars: Bar[]; max:
                   {bar.sub && <span className="truncate text-xs font-normal text-slate-500">{bar.sub}</span>}
                 </span>
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-slate-500">
-                {num(bar.perRound)} / {num(bar.opening)}
+              {/* Dmg · avg round in the bar's color; Dmg · burst (amber) only when round 1 is actually higher. */}
+              <span className="shrink-0 text-base font-bold tabular-nums">
+                <span className={perRoundTextCls}>{num(bar.perRound)}</span>
+                {Math.round(bar.opening) > Math.round(bar.perRound) && (
+                  <>
+                    <span className="mx-1 font-medium text-slate-500">/</span>
+                    <span className="text-amber-400">{num(bar.opening)}</span>
+                  </>
+                )}
               </span>
             </span>
             <span className="relative block h-2 overflow-hidden rounded bg-slate-800">
@@ -158,11 +165,11 @@ export function DamageAnalysisBlocks({
         <Legend
           items={[
             { cls: "bg-emerald-500", label: "Dmg · avg round" },
-            { cls: "bg-amber-400", label: "Dmg · burst" },
+            { cls: "bg-amber-400", label: "Dmg · burst (shown when higher)" },
             ...(spent ? [{ cls: "border border-slate-500", label: "Lost to spent resources", style: { background: "repeating-linear-gradient(135deg, #a89f92 0 2px, transparent 2px 4px)" } }] : []),
           ]}
         />
-        <Bars bars={party} max={max} perRoundCls="bg-emerald-500" onOpen={onOpenCombatant} showSpent={spent} />
+        <Bars bars={party} max={max} perRoundCls="bg-emerald-500" perRoundTextCls="text-emerald-400" onOpen={onOpenCombatant} showSpent={spent} />
         <Tiles
           tiles={calc.partyTiles}
           tips={{
@@ -175,8 +182,8 @@ export function DamageAnalysisBlocks({
       </ToolkitCard>
 
       <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">{calc.alliesAtRisk.length > 0 ? `${calc.alliesAtRisk.length} can drop in one round` : `Dmg · avg round ${num(calc.enemy.perRound)} · Dmg · burst ${num(calc.enemy.opening)}`}</span> : undefined}>
-        <Legend items={[{ cls: "bg-red-400", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst" }]} />
-        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" onOpen={onOpenCombatant} showSpent={false} />
+        <Legend items={[{ cls: "bg-red-400", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst (shown when higher)" }]} />
+        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" perRoundTextCls="text-red-400" onOpen={onOpenCombatant} showSpent={false} />
         <Tiles
           tiles={calc.enemyTiles}
           tips={{
