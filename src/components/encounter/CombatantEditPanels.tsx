@@ -46,10 +46,10 @@ export function AllyEditPanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
-        <Labeled label="Per-round damage (full resources)">
+        <Labeled label="Avg-round damage (full resources)">
           <NumberInput value={whole(row.perRoundFull)} min={0} max={10000} className={`${inputCls} w-24`} onChange={(sustainedDamage) => onChange({ sustainedDamage })} />
         </Labeled>
-        <Labeled label="Opening-round damage (full resources)">
+        <Labeled label="Burst damage (full resources)">
           <NumberInput value={whole(row.openingFull)} min={0} max={10000} className={`${inputCls} w-24`} onChange={(openingDamage) => onChange({ openingDamage })} />
         </Labeled>
         {row.overridden && (

@@ -20,11 +20,11 @@ import { EncounterSetupBlock } from "./EncounterSetupBlock";
 import { EncountersList } from "./EncountersList";
 import { ForecastBlock } from "./ForecastBlock";
 import { KeyMetricsBlock } from "./KeyMetricsBlock";
-import { OfficialDifficultyBlock } from "./OfficialDifficultyBlock";
+import { DifficultyBlock } from "./DifficultyBlock";
 
 /** The part of an encounter the Save button persists — what "unsaved changes" is measured against. */
 function serialize(e: Encounter): string {
-  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, allies: e.allies, enemies: e.enemies });
+  return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, countAllies: e.countAllies, allies: e.allies, enemies: e.enemies });
 }
 
 const TAB_OF_KIND: Record<AllyKind, CombatantTab> = { character: "character", npc: "npc", companion: "companion" };
@@ -153,7 +153,7 @@ export function EncounterBuilderPanel({
       if (!draft) return;
       setSaving(true);
       try {
-        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, allies: draft.allies, enemies: draft.enemies });
+        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, countAllies: draft.countAllies, allies: draft.allies, enemies: draft.enemies });
         setSavedJson(serialize(saved));
       } finally {
         setSaving(false);
@@ -254,7 +254,7 @@ export function EncounterBuilderPanel({
               </Button>
             </div>
 
-            <OfficialDifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
+            <DifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
             <EncounterSetupBlock
               draft={draft}
               calc={calc}

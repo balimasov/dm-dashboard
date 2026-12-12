@@ -93,6 +93,7 @@ export function makeEncounter(over: Partial<Encounter> = {}): Encounter {
     name: "Test encounter",
     targetRounds: 4,
     resourceMode: "current",
+    countAllies: false,
     allies: {},
     enemies: {},
     createdAt: "2026-01-01T00:00:00.000Z",

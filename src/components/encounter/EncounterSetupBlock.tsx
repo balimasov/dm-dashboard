@@ -1,6 +1,9 @@
 import { Encounter, EncounterAllySetup, EncounterEnemySetup, EncounterResourceMode } from "@/lib/types";
 import { AllyKind, EncounterCalculation } from "@/lib/encounter/calculate";
 import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
+import { InfoTooltip } from "@/components/InfoTooltip";
+import { checkboxCls } from "@/components/ui/Field";
+import { HintPanel } from "@/components/ui/HintPanel";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { TabDef } from "@/components/ui/TabBar";
@@ -89,6 +92,12 @@ export function EncounterSetupBlock({
           <span className="text-[13px] text-slate-400">Target rounds</span>
           <NumberStepper value={draft.targetRounds} min={1} max={10} label="target rounds" onChange={(targetRounds) => onPatch({ targetRounds })} />
         </div>
+        <InfoTooltip hoverOnly panel={<HintPanel title="NPCs and companions in the budget" description="Counted as a fraction of a player character, by their XP. Off by default; not a DMG rule." />}>
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-slate-400">
+            <input type="checkbox" className={checkboxCls} checked={draft.countAllies} onChange={(e) => onPatch({ countAllies: e.target.checked })} />
+            Count NPCs and companions in the budget
+          </label>
+        </InfoTooltip>
       </div>
 
       <div className="mt-4">

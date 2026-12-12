@@ -894,6 +894,7 @@ function rowToEncounter(row: { data: string }): Encounter {
     ...parsed,
     targetRounds: parsed.targetRounds ?? 4,
     resourceMode: parsed.resourceMode ?? "current",
+    countAllies: parsed.countAllies ?? false,
     allies: parsed.allies ?? {},
     enemies: parsed.enemies ?? {},
   };
@@ -952,6 +953,7 @@ export function duplicateEncounter(id: string): Encounter | null {
     name: `${source.name.replace(/ \(copy\)$/, "")} (copy)`,
     targetRounds: source.targetRounds,
     resourceMode: source.resourceMode,
+    countAllies: source.countAllies,
     allies: structuredClone(source.allies),
     enemies: structuredClone(source.enemies),
   });

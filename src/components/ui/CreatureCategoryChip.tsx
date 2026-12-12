@@ -10,7 +10,12 @@ import { CREATURE_CATEGORY_SINGULAR_LABELS, CreatureCategory } from "@/lib/types
  * this is the only place it's used — Tailwind classes are a styling detail,
  * not part of the `Creature` domain model.
  */
-const CREATURE_CATEGORY_CHIP_COLOR: Record<CreatureCategory, string> = {
+/** The chip's kinds: a creature's category, or "party" for a player character (the Encounter Builder lists both together). */
+export type CategoryChipKind = CreatureCategory | "party";
+
+const CREATURE_CATEGORY_CHIP_COLOR: Record<CategoryChipKind, string> = {
+  /** Player characters — the app's accent tone (`sky` is the reskinned warm gold). */
+  party: "bg-sky-400 text-sky-950",
   companion: "bg-emerald-500 text-emerald-950",
   enemy: "bg-red-500 text-red-950",
   npc: "bg-violet-500 text-violet-950",
@@ -28,7 +33,7 @@ export function CreatureCategoryChip({
   category,
   size = "md",
 }: {
-  category: CreatureCategory;
+  category: CategoryChipKind;
   size?: "sm" | "md";
 }) {
   const sizeCls = size === "sm" ? "px-1.5 py-px text-[8px]" : "px-2 py-0.5 text-[10px]";
@@ -36,7 +41,7 @@ export function CreatureCategoryChip({
     <span
       className={`inline-flex w-fit shrink-0 items-center rounded-full font-bold uppercase tracking-wide ${sizeCls} ${CREATURE_CATEGORY_CHIP_COLOR[category]}`}
     >
-      {CREATURE_CATEGORY_SINGULAR_LABELS[category]}
+      {category === "party" ? "Party" : CREATURE_CATEGORY_SINGULAR_LABELS[category]}
     </span>
   );
 }

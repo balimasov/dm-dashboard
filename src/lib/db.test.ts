@@ -778,7 +778,7 @@ describe("encounters", () => {
   };
 
   function blank(campaignId: string, name = "Ford") {
-    return db.createEncounter({ campaignId, name, targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
+    return db.createEncounter({ campaignId, name, targetRounds: 4, resourceMode: "current", countAllies: false, allies: {}, enemies: {} });
   }
 
   it("creates and lists encounters per campaign in creation order", async () => {
@@ -841,7 +841,13 @@ describe("encounters", () => {
       .run("encounter-legacy", "campaign-enc-legacy", 0, JSON.stringify({ id: "encounter-legacy", campaignId: "campaign-enc-legacy", name: "Old", createdAt: "2026-01-01", updatedAt: "2026-01-01" }));
     raw.close();
 
-    expect(db.getEncounter("encounter-legacy")).toMatchObject({ name: "Old", targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} });
+    expect(db.getEncounter("encounter-legacy")).toMatchObject({ name: "Old", targetRounds: 4, resourceMode: "current", countAllies: false, allies: {}, enemies: {} });
+  });
+
+  it("keeps countAllies through update and duplicate", () => {
+    const created = blank("campaign-enc-allies");
+    expect(db.updateEncounter(created.id, { countAllies: true })).toMatchObject({ countAllies: true });
+    expect(db.duplicateEncounter(created.id)).toMatchObject({ countAllies: true });
   });
 
   it("is deleted together with its campaign", () => {

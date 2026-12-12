@@ -4,7 +4,6 @@ import { characterDamage, resourcePercent } from "./characterDamage";
 import { creatureDamage, creatureSaveBonus } from "./creatureDamage";
 import { CombatantDamage, DamageContext, FORECAST_ROUNDS, NEUTRAL_CONTEXT } from "./damageContext";
 import { allySetupFor, enemySetupFor } from "./encounterDefaults";
-import { EncounterWarning, encounterWarnings } from "./warnings";
 import { OfficialRating, XP_BY_CR, XpBudget, normalizeCr, partyXpBudget, ratingFor } from "./xpBudget";
 
 export type AllyKind = "character" | "npc" | "companion";
@@ -28,6 +27,8 @@ export interface AllyRow extends RowBase {
   maxHp: number;
   /** Share of tracked limited resources still available, 0–100. */
   resourcePercent: number;
+  /** XP of an NPC/companion (stat block XP, else its CR's table XP); undefined for a player character. */
+  xp?: number;
 }
 
 export interface EnemyRow extends RowBase {
@@ -40,8 +41,6 @@ export interface EnemyRow extends RowBase {
   xpSource: "override" | "cr" | "statblock" | "none";
   /** The stat block itself carries no XP (enemies are expected to — the figure then falls back to the CR table). */
   xpMissing: boolean;
-  /** Which stat block the row stands for — rows of the same template count once toward "Stat Block Complexity". */
-  statBlock: string;
   /** A change big enough to matter to the creature's real strength (HP ±25%, AC ±2, damage ±25%, or a custom attack). */
   statsModified: boolean;
   /** HP of one creature after the percentage tweak. */
@@ -73,7 +72,12 @@ export interface EncounterCalculation {
     xp: number;
     budget: XpBudget;
     difficulty: OfficialRating;
-    warnings: EncounterWarning[];
+    /** What the rating would be counting player characters only (equals `difficulty` unless allies are counted). */
+    charactersOnly: OfficialRating;
+    /** The budget the rating uses — `characterBudget` plus the allies' share when `Encounter.countAllies` is on. */
+    characterBudget: XpBudget;
+    /** Counted NPCs/companions with the share of a player character each is worth (empty unless allies are counted). */
+    allyShares: Array<{ id: string; name: string; share: number }>;
     /** Levels of the counted player characters the budget was built from. */
     levels: number[];
   };
@@ -148,6 +152,13 @@ export function estimateRounds(hp: number, schedule: number[]): number {
   }
   const steady = Math.max(1, schedule[schedule.length - 1] ?? 1);
   return schedule.length + (hp - cumulative) / steady;
+}
+
+/** XP of an NPC or companion: its stat block's XP, else its CR's table XP, else 0. */
+function allyXp(creature: Creature): number {
+  if (typeof creature.experiencePoints === "number") return creature.experiencePoints;
+  const cr = normalizeCr(creature.challengeRating);
+  return cr ? XP_BY_CR[cr] : 0;
 }
 
 /**
@@ -234,6 +245,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         maxHp: c.maxHp,
         ac: c.ac,
         resourcePercent: 100,
+        xp: allyXp(c),
         overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
       };
     }),
@@ -256,7 +268,6 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
       xpEach: xp,
       xpSource: source,
       xpMissing: typeof creature.experiencePoints !== "number",
-      statBlock: creature.templateName || creature.id,
       statsModified: Math.abs(setup.hpPercent - 100) >= 25 || Math.abs(setup.acDelta) >= 2 || Math.abs(setup.damageMultiplier - 1) >= 0.25 || Boolean(setup.attack),
       hpEach: Math.max(1, Math.round((creature.maxHp * setup.hpPercent) / 100)),
       ac: creature.ac + setup.acDelta,
@@ -272,15 +283,23 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
 
   // ---- Official difficulty
   const levels = inAllies.filter((a) => a.kind === "character" && a.level !== undefined).map((a) => a.level as number);
-  const budget = partyXpBudget(levels);
+  const characterBudget = partyXpBudget(levels);
   const xp = inEnemies.reduce((total, e) => total + e.xpEach * e.count, 0);
   const enemyBodies = inEnemies.reduce((t, e) => t + e.count, 0);
-  const warnings = encounterWarnings({
-    levels,
-    enemies: inEnemies,
-    xp,
-    highBudget: budget.high,
-  });
+
+  // House rule (off by default): an NPC/companion adds a fraction of a player character to the budget — its XP over
+  // the XP of a monster whose CR equals the party's average level, at most one whole character.
+  const averageLevel = levels.length > 0 ? Math.round(levels.reduce((a, b) => a + b, 0) / levels.length) : 0;
+  const onLevelXp = XP_BY_CR[String(Math.min(20, Math.max(1, averageLevel)))] ?? 0;
+  const allyShares = encounter.countAllies && levels.length > 0
+    ? inAllies.filter((a) => a.kind !== "character").map((a) => ({ id: a.id, name: a.name, share: onLevelXp > 0 ? Math.min(1, (a.xp ?? 0) / onLevelXp) : 0 }))
+    : [];
+  const shareTotal = allyShares.reduce((t, a) => t + a.share, 0);
+  const perCharacter = levels.length > 0 ? 1 / levels.length : 0;
+  const scale = 1 + shareTotal * perCharacter;
+  const budget: XpBudget = shareTotal > 0
+    ? { low: Math.round(characterBudget.low * scale), moderate: Math.round(characterBudget.moderate * scale), high: Math.round(characterBudget.high * scale) }
+    : characterBudget;
 
   // ---- Side totals
   const partySchedule = sumSchedules(inAllies.map((a) => a.schedule));
@@ -328,7 +347,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
   return {
     allies,
     enemies,
-    official: { xp, budget, difficulty: ratingFor(xp, budget, levels.length, enemyBodies), warnings, levels },
+    official: { xp, budget, difficulty: ratingFor(xp, budget, levels.length, enemyBodies), charactersOnly: ratingFor(xp, characterBudget, levels.length, enemyBodies), characterBudget, allyShares, levels },
     party: { ...partyTotals, hp, maxHp, pool: inAllies.reduce((t, a) => t + poolOf(a), 0), turns: inAllies.length, damageTypes: [...new Set(inAllies.flatMap((a) => a.damageTypes))], averageAc: allyContext.armorClass },
     enemy: { ...enemyTotals, creatures: enemyCount, hp: enemyHp, turns: enemyCount + legendaryTurns, averageAc: enemyContext.armorClass },
     duration: {

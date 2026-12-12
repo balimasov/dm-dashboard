@@ -5,7 +5,7 @@ import { MoreMenu, MORE_MENU_ITEM_CLASS } from "@/components/ui/MoreMenu";
 import { LIST_ROW_TITLE_CLS, MUTED_BODY_CLS } from "@/components/ui/typography";
 import { EncounterCalculation } from "@/lib/encounter/calculate";
 import { Encounter } from "@/lib/types";
-import { RATING_TEXT_CLS } from "./OfficialDifficultyBlock";
+import { RATING_TEXT_CLS } from "./DifficultyBlock";
 import { num } from "./format";
 
 /**

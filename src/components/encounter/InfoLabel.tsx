@@ -1,3 +1,4 @@
+import { ReactNode } from "react";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { HintPanel } from "@/components/ui/HintPanel";
 
@@ -7,7 +8,7 @@ import { HintPanel } from "@/components/ui/HintPanel";
  * number without printing them under it. `InfoTooltip` already owns the
  * portal, hover and tap behavior; this only gives it the icon trigger.
  */
-export function InfoLabel({ label, title, description }: { label: string; title?: string; description: string }) {
+export function InfoLabel({ label, title, description }: { label: string; title?: string; description: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       {label}

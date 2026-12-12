@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
 import { AllyRow, EncounterCalculation, EnemyRow, SideTiles } from "@/lib/encounter/calculate";
+import { CreatureCategoryChip } from "@/components/ui/CreatureCategoryChip";
 import { ToolkitCard } from "@/components/ui/ToolkitCard";
 import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
@@ -11,7 +12,11 @@ interface Bar {
   id: string;
   tab: CombatantTab;
   name: string;
+  /** Enemy stack size — shown right after the name, more prominent than the subtitle. */
+  count?: number;
   sub: string;
+  /** Which chip goes after the name (and count). */
+  chip: "party" | "npc" | "companion" | "enemy";
   avatarUrl?: string;
   perRound: number;
   opening: number;
@@ -20,7 +25,7 @@ interface Bar {
 }
 
 function allyBar(a: AllyRow): Bar {
-  return { id: a.id, tab: a.kind, name: a.name.split(" ")[0].replace(/"/g, ""), sub: a.subtitle, avatarUrl: a.avatarUrl, perRound: a.perRound, opening: a.opening, openingFull: Math.max(a.openingFull, a.opening) };
+  return { id: a.id, tab: a.kind, name: a.name.split(" ")[0].replace(/"/g, ""), chip: a.kind === "character" ? "party" : a.kind, sub: a.subtitle, avatarUrl: a.avatarUrl, perRound: a.perRound, opening: a.opening, openingFull: Math.max(a.openingFull, a.opening) };
 }
 
 function enemyBar(e: EnemyRow): Bar {
@@ -28,7 +33,9 @@ function enemyBar(e: EnemyRow): Bar {
     id: e.id,
     tab: "enemy",
     name: e.name,
-    sub: e.count > 1 ? `×${e.count}` : "",
+    count: e.count > 1 ? e.count : undefined,
+    chip: "enemy",
+    sub: "",
     avatarUrl: e.avatarUrl,
     perRound: e.perRound * e.count,
     opening: e.opening * e.count,
@@ -49,10 +56,10 @@ function Tile({ label, tip, value, sub }: { label: string; tip?: string; value: 
 function Tiles({ tiles, tips }: { tiles: SideTiles; tips: { opening: string; focused: string; area: string } }) {
   return (
     <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-3 @xl:grid-cols-4">
-      <Tile label="Opening round" tip={tips.opening} value={num(tiles.opening)} />
-      <Tile label="Focused on one target" tip={tips.focused} value={num(tiles.focused)} />
-      <Tile label="Mass damage per target" tip={tips.area} value={tiles.area ? num(tiles.area.damage) : "none"} sub={tiles.area?.name} />
-      <Tile label="Strongest single attack" value={num(tiles.strongest.damage)} sub={tiles.strongest.name} />
+      <Tile label="Dmg · burst" tip={tips.opening} value={num(tiles.opening)} />
+      <Tile label="Dmg · focus fire" tip={tips.focused} value={num(tiles.focused)} />
+      <Tile label="Dmg · area" tip={tips.area} value={tiles.area ? num(tiles.area.damage) : "none"} sub={tiles.area?.name} />
+      <Tile label="Dmg · peak hit" value={num(tiles.strongest.damage)} sub={tiles.strongest.name} />
     </div>
   );
 }
@@ -67,8 +74,11 @@ function Bars({ bars, max, perRoundCls, onOpen, showSpent }: { bars: Bar[]; max:
             <span className="mb-1 flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2">
                 <Avatar src={bar.avatarUrl} label={bar.name} size="xs" />
-                <span className="truncate text-sm font-semibold text-slate-100">
-                  {bar.name} {bar.sub && <span className="text-xs font-normal text-slate-500">{bar.sub}</span>}
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-semibold text-slate-100">{bar.name}</span>
+                  {bar.count && <span className="shrink-0 text-sm font-bold tabular-nums text-slate-50">×{bar.count}</span>}
+                  <CreatureCategoryChip category={bar.chip} size="md" />
+                  {bar.sub && <span className="truncate text-xs font-normal text-slate-500">{bar.sub}</span>}
                 </span>
               </span>
               <span className="shrink-0 text-xs tabular-nums text-slate-500">
@@ -144,11 +154,11 @@ export function DamageAnalysisBlocks({
 
   return (
     <>
-      <ToolkitCard title="Damage analysis · Party" collapsible={{ open: openParty, onToggle: onToggleParty }} actions={!openParty ? <span className="text-xs tabular-nums text-slate-500">Per round {num(calc.party.perRound)} · Opening {num(calc.party.opening)}</span> : undefined}>
+      <ToolkitCard title="Damage analysis · Party" collapsible={{ open: openParty, onToggle: onToggleParty }} actions={!openParty ? <span className="text-xs tabular-nums text-slate-500">Dmg · avg round {num(calc.party.perRound)} · Dmg · burst {num(calc.party.opening)}</span> : undefined}>
         <Legend
           items={[
-            { cls: "bg-emerald-500", label: "Per round" },
-            { cls: "bg-amber-400", label: "Opening round" },
+            { cls: "bg-emerald-500", label: "Dmg · avg round" },
+            { cls: "bg-amber-400", label: "Dmg · burst" },
             ...(spent ? [{ cls: "border border-slate-500", label: "Lost to spent resources", style: { background: "repeating-linear-gradient(135deg, #a89f92 0 2px, transparent 2px 4px)" } }] : []),
           ]}
         />
@@ -164,9 +174,9 @@ export function DamageAnalysisBlocks({
         {calc.enemiesInReach.length > 0 && <Alert tone="good"><b>Can drop in one round:</b> {calc.enemiesInReach.map((e) => `${e.name} (${e.hp} HP vs ${num(calc.partyTiles.focused)})`).join(", ")}</Alert>}
       </ToolkitCard>
 
-      <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">{calc.alliesAtRisk.length > 0 ? `${calc.alliesAtRisk.length} can drop in one round` : `Per round ${num(calc.enemy.perRound)} · Opening ${num(calc.enemy.opening)}`}</span> : undefined}>
-        <Legend items={[{ cls: "bg-red-400", label: "Per round" }, { cls: "bg-amber-400", label: "Opening round" }]} />
-        <Bars bars={enemies} max={max} perRoundCls="bg-red-400" onOpen={onOpenCombatant} showSpent={false} />
+      <ToolkitCard title="Damage analysis · Enemies" collapsible={{ open: openEnemies, onToggle: onToggleEnemies }} actions={!openEnemies ? <span className="text-xs tabular-nums text-slate-500">{calc.alliesAtRisk.length > 0 ? `${calc.alliesAtRisk.length} can drop in one round` : `Dmg · avg round ${num(calc.enemy.perRound)} · Dmg · burst ${num(calc.enemy.opening)}`}</span> : undefined}>
+        <Legend items={[{ cls: "bg-emerald-500", label: "Dmg · avg round" }, { cls: "bg-amber-400", label: "Dmg · burst" }]} />
+        <Bars bars={enemies} max={max} perRoundCls="bg-emerald-500" onOpen={onOpenCombatant} showSpent={false} />
         <Tiles
           tiles={calc.enemyTiles}
           tips={{

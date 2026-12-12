@@ -199,42 +199,50 @@ describe("enemy XP rules", () => {
   });
 });
 
-describe("encounter warnings", () => {
+describe("counting NPCs and companions in the budget (house rule)", () => {
   const setup = (over = {}) => ({ included: true, count: 1, hpPercent: 100, acDelta: 0, damageMultiplier: 1, ...over });
-  const ids = (enemies: Record<string, ReturnType<typeof setup>>, creatures: ReturnType<typeof ogre>[]) =>
-    calculateEncounter({ encounter: makeEncounter({ enemies }), characters: party(), creatures }).official.warnings.map((w) => w.id);
+  const mara = makeCreature({ id: "mara", category: "npc", name: "Mara", challengeRating: "1/2", experiencePoints: 100, traits: [] });
+  const galen = makeCreature({ id: "galen", category: "npc", name: "Galen", challengeRating: "5", traits: [] });
+  const run = (countAllies: boolean, creatures = [mara]) =>
+    calculateEncounter({ encounter: makeEncounter({ countAllies, enemies: { o1: setup({ crOverride: "5" }) } }), characters: party(), creatures: [ogre("o1"), ...creatures] });
 
-  test("Many Creatures: more than twice the party", () => {
-    expect(ids({ o1: setup({ count: 9 }) }, [ogre("o1", { challengeRating: "1/8" })])).toContain("many");
-    expect(ids({ o1: setup({ count: 8 }) }, [ogre("o1", { challengeRating: "1/8" })])).not.toContain("many");
+  test("off by default: the budget is the characters' only", () => {
+    const calc = run(false);
+    expect(calc.official.budget).toEqual({ low: 2000, moderate: 3000, high: 4400 });
+    expect(calc.official.allyShares).toEqual([]);
   });
 
-  test("Powerful Creature: CR above the party's average level", () => {
-    expect(ids({ o1: setup() }, [ogre("o1", { challengeRating: "7" })])).toContain("powerful");
-    expect(ids({ o1: setup() }, [ogre("o1", { challengeRating: "5" })])).not.toContain("powerful");
+  test("a weak NPC adds a small fraction of a character", () => {
+    const calc = run(true);
+    // 100 XP against 1,800 XP (a CR 5 monster, the party's average level) = 0.056 of one of the four characters.
+    expect(calc.official.allyShares[0].share).toBeCloseTo(100 / 1800, 5);
+    expect(calc.official.budget.high).toBe(Math.round(4400 * (1 + 100 / 1800 / 4)));
+    expect(calc.official.characterBudget).toEqual({ low: 2000, moderate: 3000, high: 4400 });
   });
 
-  test("Stat Block Complexity: more than three different stat blocks", () => {
-    const four = ["a", "b", "c", "d"].map((id) => ogre(id, { templateName: `T-${id}` }));
-    const enemies = Object.fromEntries(four.map((c) => [c.id, setup()]));
-    expect(ids(enemies, four)).toContain("complexity");
-    expect(ids(Object.fromEntries(four.slice(0, 3).map((c) => [c.id, setup()])), four.slice(0, 3))).not.toContain("complexity");
+  test("an ally at the party's level counts as a whole extra character, never more", () => {
+    const calc = run(true, [galen, makeCreature({ id: "big", category: "companion", name: "Big", challengeRating: "10", traits: [] })]);
+    expect(calc.official.allyShares.map((a) => a.share)).toEqual([1, 1]);
+    expect(calc.official.budget.high).toBe(Math.round(4400 * (1 + 2 / 4)));
   });
 
-  test("Above High: past the official High budget", () => {
-    const big = [ogre("o1", { challengeRating: "5" })];
-    expect(ids({ o1: setup({ count: 4 }) }, big)).toContain("above-high");
-    expect(ids({ o1: setup({ count: 2 }) }, big)).not.toContain("above-high");
+  test("the characters-only rating is reported next to the adjusted one", () => {
+    const calc = calculateEncounter({
+      encounter: makeEncounter({ countAllies: true, enemies: { o1: setup({ xpOverride: 3050 }) } }),
+      characters: party(),
+      creatures: [ogre("o1"), galen],
+    });
+    expect(calc.official.charactersOnly).toBe("High");
+    expect(calc.official.difficulty).toBe("Moderate");
   });
 
-  test("Modified Creature: changed stats without a CR re-rating", () => {
-    expect(ids({ o1: setup({ hpPercent: 150 }) }, [ogre("o1")])).toContain("modified");
-    expect(ids({ o1: setup({ hpPercent: 110 }) }, [ogre("o1")])).not.toContain("modified");
-    expect(ids({ o1: setup({ hpPercent: 150, crOverride: "3" }) }, [ogre("o1")])).not.toContain("modified");
+  test("a player-less encounter ignores the rule without dividing by zero", () => {
+    const calc = calculateEncounter({ encounter: makeEncounter({ countAllies: true }), characters: [], creatures: [mara] });
+    expect(calc.official.budget).toEqual({ low: 0, moderate: 0, high: 0 });
   });
 
-  test("warnings never change the XP", () => {
-    const calc = calculateEncounter({ encounter: makeEncounter({ enemies: { o1: setup({ count: 9, hpPercent: 200 }) } }), characters: party(), creatures: [ogre("o1")] });
-    expect(calc.official.xp).toBe(9 * 450);
+  test("an excluded NPC does not count", () => {
+    const calc = calculateEncounter({ encounter: makeEncounter({ countAllies: true, allies: { mara: { included: false } } }), characters: party(), creatures: [ogre("o1"), mara] });
+    expect(calc.official.allyShares).toEqual([]);
   });
 });

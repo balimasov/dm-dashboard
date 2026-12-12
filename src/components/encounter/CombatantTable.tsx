@@ -7,6 +7,7 @@ import { PencilIcon } from "@/components/ui/icons";
 import { checkboxCls } from "@/components/ui/Field";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { AllyRow, EnemyRow } from "@/lib/encounter/calculate";
+import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
 
 const TH = "px-2 pb-1.5 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap";
@@ -95,9 +96,9 @@ export function AllyTable({
             </th>
             <th className={TH}>HP</th>
             <th className={TH}>AC</th>
-            <th className={TH}>Attacks</th>
-            <th className={TH}>Per round</th>
-            <th className={TH}>Opening round</th>
+            <th className={TH}><InfoLabel label="Dmg · basic" description="One Attack action without spells or limited resources, multiattack included." /></th>
+            <th className={TH}><InfoLabel label="Dmg · avg round" description="Average damage per round over the fight, spending limited resources best-first." /></th>
+            <th className={TH}><InfoLabel label="Dmg · burst" description="Damage in round 1, when every resource is still available." /></th>
             <th className={`${TH} text-left`}>Resources</th>
             <th className="w-8" />
           </tr>
@@ -219,9 +220,9 @@ export function EnemyTable({
             <th className={TH}>XP</th>
             <th className={TH}>HP</th>
             <th className={TH}>AC</th>
-            <th className={TH}>Attacks</th>
-            <th className={TH}>Per round</th>
-            <th className={TH}>Opening round</th>
+            <th className={TH}><InfoLabel label="Dmg · basic" description="One Attack action without spells or limited resources, multiattack included." /></th>
+            <th className={TH}><InfoLabel label="Dmg · avg round" description="Average damage per round over the fight, spending limited resources best-first." /></th>
+            <th className={TH}><InfoLabel label="Dmg · burst" description="Damage in round 1, when every resource is still available." /></th>
             <th className="w-8" />
           </tr>
         </thead>

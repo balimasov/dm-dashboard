@@ -74,6 +74,8 @@ export interface Encounter {
   /** How many rounds the DM wants the fight to last — drives the target-HP figure. */
   targetRounds: number;
   resourceMode: EncounterResourceMode;
+  /** House rule: count NPCs and companions toward the XP budget as a fraction of a player character (off = the official budget, player characters only). */
+  countAllies: boolean;
   allies: Record<string, EncounterAllySetup>;
   enemies: Record<string, EncounterEnemySetup>;
   createdAt: string;

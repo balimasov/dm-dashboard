@@ -24,5 +24,5 @@ export function enemySetupFor(encounter: Encounter, id: string): EncounterEnemyS
 
 /** A fresh, empty encounter for a campaign (not yet persisted — see `createEncounter` in `db.ts`). */
 export function blankEncounter(campaignId: string, name = "New encounter"): Omit<Encounter, "id" | "createdAt" | "updatedAt"> {
-  return { campaignId, name, targetRounds: 4, resourceMode: "current", allies: {}, enemies: {} };
+  return { campaignId, name, targetRounds: 4, resourceMode: "current", countAllies: false, allies: {}, enemies: {} };
 }
