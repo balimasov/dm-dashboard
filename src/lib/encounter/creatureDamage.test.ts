@@ -14,8 +14,17 @@ describe("multiattackCount", () => {
     expect(multiattackCount("The knight makes three attacks.")).toBe(3);
     expect(multiattackCount("The dragon makes 3 melee attacks.")).toBe(3);
   });
-  test("sums 'N with' parts when there is no direct count", () => {
-    expect(multiattackCount("It strikes once with its Bite and twice with its Claw. one with its bite and two with its claws.")).toBe(3);
+  test("sums the groups of 'one X attack and two Y attacks'", () => {
+    expect(multiattackCount("The creature makes one Bite attack and two Claw attacks.")).toBe(3);
+    expect(multiattackCount("The fiend makes two Fist attacks and one Tail attack.")).toBe(3);
+    expect(multiattackCount("The creature makes a Bite attack and two Claw attacks.")).toBe(3);
+  });
+  test("reads 'N with its X' groups", () => {
+    expect(multiattackCount("The dragon can use its Frightful Presence. It then makes three attacks: one with its bite and two with its claws.")).toBe(3);
+  });
+  test("offers alternatives with 'or' and ignores a replacement offer", () => {
+    expect(multiattackCount("The captain makes three melee attacks or two ranged attacks.")).toBe(3);
+    expect(multiattackCount("The knight makes two Greatsword attacks, and it can replace one attack with Spellcasting.")).toBe(2);
   });
   test("returns null when the text has no number", () => {
     expect(multiattackCount("The creature attacks twice.")).toBeNull();
@@ -35,6 +44,15 @@ describe("attacks", () => {
     const multi = makeTrait({ name: "Multiattack", description: "The beast makes three attacks." });
     const d = creatureDamage(makeCreature({ traits: [multi, claw] }), ctx);
     expect(d.standard).toBeCloseTo(routineDamage(clawRoutine(), 15) * 3, 5);
+    expect(d.routine?.attacks).toBe(3);
+  });
+
+  test("a Multiattack that names its attacks weighs each by its own damage", () => {
+    const bite = makeTrait({ name: "Bite", attack: { attackType: "melee", attackBonus: 7, damage: [{ dice: "1d6 +2", damageType: "piercing" }] } });
+    const multi = makeTrait({ name: "Multiattack", description: "The beast makes three attacks: one with its Bite and two with its Claws." });
+    const d = creatureDamage(makeCreature({ traits: [multi, bite, claw] }), ctx);
+    const bitePart = routineDamage({ attacks: 1, attackBonus: 7, diceCount: 1, dieSides: 6, modifier: 2, advantage: "normal" }, 15);
+    expect(d.standard).toBeCloseTo(bitePart + 2 * routineDamage(clawRoutine(), 15), 5);
     expect(d.routine?.attacks).toBe(3);
   });
 

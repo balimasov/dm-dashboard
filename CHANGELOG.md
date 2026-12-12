@@ -12,6 +12,19 @@
 - **MINOR** (`0.x.0`) — нова функціональність, зворотно сумісна.
 - **MAJOR** (`x.0.0`) — після виходу з `0.x.x`, чи ламаючі зміни.
 
+## [1.148.2] - 2026-12-12
+### Fixed
+- **Encounter Builder: мультиатаки ворогів читаються точніше.** Раніше текст
+  Multiattack розпізнавався лише у формі «makes N … attacks», тож «makes one
+  Bite attack and two Claw attacks» давало 1 атаку замість 3, «makes a Bite
+  attack and two Claw attacks» не розпізнавалось взагалі (атака вважалась
+  однією), а пропозиція «can replace one attack with Spellcasting» могла
+  додати зайву атаку. Тепер сумуються всі групи атак із тексту («one with
+  its Bite and two with its Claws», «two Fist attacks and one Tail attack»),
+  заміна атаки не рахується за додаткову, а при варіантах через «or»
+  береться найсильніший. Кожна група атак оцінюється шкодою саме названої
+  атаки (Bite окремо від Claw), а не середньою по всіх атаках істоти.
+
 ## [1.148.1] - 2026-12-12
 ### Fixed
 - У блоці «Official difficulty» Encounter Builder підпис «Above High» тепер

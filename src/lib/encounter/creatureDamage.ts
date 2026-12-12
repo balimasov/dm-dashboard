@@ -3,27 +3,56 @@ import { AttackRoutine, applyRoutineOverride, damagePerHit, routineDamage } from
 import { CombatantDamage, DamageContext, FORECAST_ROUNDS } from "./damageContext";
 import { diceAverage, parseDamage } from "./dice";
 
-const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+const COUNT_WORD = "a|an|one|two|three|four|five|six|seven|eight|\\d+";
 
 function readCount(token: string): number {
   return NUMBER_WORDS[token.toLowerCase()] ?? Number(token);
 }
 
+/** One group of identical attacks in a Multiattack; `hint` is the attack name the text gave for it, when it gave one. */
+export interface MultiattackPart {
+  count: number;
+  hint?: string;
+}
+
 /**
- * How many attacks a Multiattack makes. A stat block's own Multiattack text
- * ("The ogre makes two Greatclub attacks", "makes three attacks: one with its
- * Bite and two with its Claws") is the only place that number lives — the
- * structured trait fields (`attack`, `save`, `recharge`) have no field for it,
- * see `creatureStructuredInfer.ts`. `null` when the text yields no number, so
- * the caller can flag the figure as partial instead of guessing.
+ * What a Multiattack's text says, as alternatives (a text with "or" offers
+ * several routines; the caller picks the strongest). Each alternative is a
+ * list of attack groups: "one Bite attack and two Claw attacks" is
+ * [1 × Bite, 2 × Claw]; "three attacks: one with its Bite and two with its
+ * Claws" is [1 × Bite, 2 × Claws]; "three melee attacks" is [3 × melee]. A
+ * stat block's own text is the only place this lives — the structured trait
+ * fields have no field for it (see `creatureStructuredInfer.ts`). Text that
+ * offers to *replace* an attack with something else ("can replace one attack
+ * with a spell") is cut off, so a replacement is never counted as an extra
+ * attack. `null` when no number can be read, so the caller can flag the figure
+ * as partial instead of guessing.
  */
-export function multiattackCount(description: string | undefined): number | null {
+export function multiattackPlan(description: string | undefined): MultiattackPart[][] | null {
   if (!description) return null;
-  const direct = description.match(/\bmakes?\s+(one|two|three|four|five|six|seven|eight|\d+)\s+(?:[\w'’-]+\s+){0,3}?attacks?\b/i);
-  if (direct) return readCount(direct[1]);
-  const parts = [...description.matchAll(/\b(one|two|three|four|five|six|\d+)\s+(?:with|using)\b/gi)];
-  if (parts.length > 0) return parts.reduce((total, m) => total + readCount(m[1]), 0);
-  return null;
+  const start = description.search(/\bmakes?\b/i);
+  if (start < 0) return null;
+  const text = description.slice(start).split(/\b(?:replace|substitute|instead|in place of|can cast|can use)\b/i)[0];
+
+  const alternatives: MultiattackPart[][] = [];
+  for (const alternative of text.split(/\bor\b/i)) {
+    const withNames = [...alternative.matchAll(new RegExp(`\\b(${COUNT_WORD}|once|twice)\\s+(?:with|using)\\s+(?:its|his|her|their|the|a|an)?\\s*([\\w'’ -]+?)(?=\\s+and\\b|[,.;:]|$)`, "gi"))];
+    if (withNames.length > 0) {
+      alternatives.push(withNames.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() })));
+      continue;
+    }
+    const direct = [...alternative.matchAll(new RegExp(`\\b(${COUNT_WORD})\\s+((?:[\\w'’-]+\\s+){0,3}?)attacks?\\b`, "gi"))];
+    if (direct.length > 0) alternatives.push(direct.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() || undefined })));
+  }
+  return alternatives.length > 0 ? alternatives : null;
+}
+
+/** The total number of attacks of the strongest-by-count alternative — the headline "×N". */
+export function multiattackCount(description: string | undefined): number | null {
+  const plan = multiattackPlan(description);
+  if (!plan) return null;
+  return Math.max(...plan.map((alt) => alt.reduce((t, part) => t + part.count, 0)));
 }
 
 /** Damage of a stat-block attack as one routine — its several rolls (a bite plus extra cold damage) are folded into one expression. */
@@ -136,12 +165,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const legendaryAttacks = creature.traits.filter((t) => t.attack && t.group === "legendary");
   const multiattack = creature.traits.find((t) => /^multiattack/i.test(t.name));
 
-  let attackCount = 1;
-  if (multiattack) {
-    const counted = multiattackCount(multiattack.description);
-    if (counted === null) gaps.push("Multiattack text has no attack count — assumed one attack");
-    else attackCount = counted;
-  }
+  const plan = multiattack ? multiattackPlan(multiattack.description) : null;
+  if (multiattack && !plan) gaps.push("Multiattack text has no attack count — assumed one attack");
 
   const singles = actionAttacks.map((trait) => {
     const { routine, bonusMissing } = attackRoutine(trait.attack!, 1);
@@ -150,15 +175,38 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   });
   singles.sort((a, b) => b.expected - a.expected);
   const bestSingle = singles[0];
+  const meanSingle = singles.length > 0 ? singles.reduce((total, s) => total + s.expected, 0) / singles.length : 0;
+
+  /** The attack a Multiattack part names ("Claws" → Claw), or the average attack when the text names none that matches. */
+  const expectedFor = (hint: string | undefined): number => {
+    if (!hint) return meanSingle;
+    const wanted = hint.toLowerCase().replace(/s\b/g, "");
+    const match = singles.find((s) => {
+      const name = s.trait.name.toLowerCase().replace(/s\b/g, "");
+      return wanted.includes(name) || name.includes(wanted);
+    });
+    return match ? match.expected : meanSingle;
+  };
+
+  let attackCount = 1;
+  let multiTotal = 0;
+  if (plan) {
+    for (const alternative of plan) {
+      const total = alternative.reduce((t, part) => t + part.count * expectedFor(part.hint), 0);
+      if (total > multiTotal) {
+        multiTotal = total;
+        attackCount = alternative.reduce((t, part) => t + part.count, 0);
+      }
+    }
+  }
 
   let routine: AttackRoutine | null = null;
   let attackDamage = 0;
   let routineLabel = "No attack";
   if (bestSingle) {
-    const mean = singles.reduce((total, s) => total + s.expected, 0) / singles.length;
     routine = { ...bestSingle.routine, attacks: attackCount };
-    routineLabel = multiattack ? `Multiattack ×${attackCount}` : bestSingle.trait.name;
-    attackDamage = multiattack ? attackCount * mean : bestSingle.expected;
+    routineLabel = plan ? `Multiattack ×${attackCount}` : bestSingle.trait.name;
+    attackDamage = plan ? multiTotal : bestSingle.expected;
     if (options.attack) {
       routine = applyRoutineOverride(routine, options.attack);
       attackDamage = routineDamage(routine, ctx.armorClass);
