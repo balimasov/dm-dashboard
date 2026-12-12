@@ -92,7 +92,7 @@ export function OfficialDifficultyBlock({
           <span className={`rounded-md px-2.5 py-0.5 text-xs font-bold text-white ${RATING_FILL_CLS[official.difficulty]}`}>{official.percentOfHigh}% of High</span>
         </div>
       </div>
-      <div className="relative mb-14 mt-10 h-[18px] rounded-full border border-slate-700" style={{ background: zones }} role="img" aria-label={`${num(official.xp)} XP against the budgets`}>
+      <div className="relative mb-14 mt-5 h-[18px] rounded-full border border-slate-700" style={{ background: zones }} role="img" aria-label={`${num(official.xp)} XP against the budgets`}>
         <div className={`absolute inset-y-0 left-0 rounded-full opacity-90 ${RATING_FILL_CLS[official.difficulty]}`} style={{ width: `${pct(official.xp)}%` }} />
         {(
           [
@@ -108,7 +108,7 @@ export function OfficialDifficultyBlock({
             </span>
           </div>
         ))}
-        <span className="absolute bottom-[calc(100%+6px)] right-0 text-[13px] font-bold text-red-400">Above High</span>
+        <span className="absolute right-0 top-[calc(100%+14px)] hidden whitespace-nowrap text-[13px] font-bold leading-tight text-red-400 @md:block">Above High</span>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-800 pt-3">
