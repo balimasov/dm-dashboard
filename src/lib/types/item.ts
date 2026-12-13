@@ -55,6 +55,21 @@ export const CATEGORY_LABELS: Record<ItemCategory, string> = {
 export const WEAPON_MASTERY_PROPERTIES = ["Cleave", "Graze", "Nick", "Push", "Sap", "Slow", "Topple", "Vex"];
 
 /**
+ * The melee weapons that are Light, each with its 2024 mastery. A *magic* weapon built on one of these (the Sun Blade is "a Shortsword with
+ * the Finesse property") may list only its own tag in D&D Beyond's item data, yet it is still a Light weapon with that mastery — so the
+ * base weapon's `type` fills in what the item's own list leaves out.
+ */
+export const LIGHT_WEAPON_MASTERY: Record<string, string> = {
+  "Club": "Slow",
+  "Dagger": "Nick",
+  "Handaxe": "Vex",
+  "Light Hammer": "Nick",
+  "Scimitar": "Nick",
+  "Shortsword": "Vex",
+  "Sickle": "Nick",
+};
+
+/**
  * A single weapon attack a character can make right now — everything on the
  * "Combat" tab is one of these. Deliberately scoped to equipped weapons only
  * (see `computeAttacks`'s own doc comment for why natural weapons/Unarmed

@@ -5,6 +5,7 @@ import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { multiHit, sustainedSpell, upcastDice } from "./spellRules";
 import { abilityModifier } from "@/lib/characterMath";
+import { LIGHT_WEAPON_MASTERY } from "@/lib/types";
 
 type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
 
@@ -149,6 +150,8 @@ interface CandidateRoutine {
 }
 
 const hasProp = (a: Attack, name: string) => a.properties.some((p) => p.toLowerCase() === name.toLowerCase());
+/** Light by its own tag, or by the base weapon it is built on (a sheet synced before the parser filled that in lists a Sun Blade as just "Finesse"). */
+const isLight = (a: Attack) => hasProp(a, "Light") || (a.weaponType !== undefined && a.weaponType in LIGHT_WEAPON_MASTERY);
 
 /**
  * The extra attack of the Light property: after attacking with a Light weapon, one attack with a *different* Light weapon — as a bonus
@@ -156,11 +159,11 @@ const hasProp = (a: Attack, name: string) => a.properties.some((p) => p.toLowerC
  * the Two-Weapon Fighting style says so. D&D Beyond's damage already includes the modifier, so it is taken back out here.
  */
 function lightOffhand(main: Attack, c: Character, ctx: DamageContext, mode: EncounterResourceMode): CandidateRoutine["offhand"] {
-  if (main.attackType !== "melee" || !hasProp(main, "Light")) return undefined;
+  if (main.attackType !== "melee" || !isLight(main)) return undefined;
   const style = c.features.some((f) => /^Two-Weapon Fighting/i.test(f.name));
   let best: CandidateRoutine["offhand"];
   for (const other of c.attacks) {
-    if (other.id === main.id || other.attackType !== "melee" || !hasProp(other, "Light") || /^Unarmed Strike$/i.test(other.name)) continue;
+    if (other.id === main.id || other.attackType !== "melee" || !isLight(other) || /^Unarmed Strike$/i.test(other.name)) continue;
     const base = weaponRoutine(other, c, mode);
     if (!base) continue;
     const mod = abilityModifier(hasProp(other, "Finesse") ? Math.max(c.stats.str, c.stats.dex) : c.stats.str);

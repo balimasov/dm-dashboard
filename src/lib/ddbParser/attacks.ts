@@ -1,4 +1,4 @@
-import { AbilityScores, Attack, WEAPON_MASTERY_PROPERTIES } from "../types";
+import { AbilityScores, Attack, LIGHT_WEAPON_MASTERY, WEAPON_MASTERY_PROPERTIES } from "../types";
 import { formatModifier } from "../format";
 import {
   ABILITY_BY_ID,
@@ -353,6 +353,12 @@ export function computeAttacks(data: RawDdbData, abilities: AbilityScores, profB
 
     const isRanged = weapon.attackType === 2;
     const propertyNames: string[] = (weapon.properties ?? []).map((p: RawDdbAny) => p.name).filter(Boolean);
+    // A magic weapon built on a Light base weapon (a Sun Blade is a Shortsword) may list only its own tag: add what the base weapon always has.
+    const baseMastery = typeof weapon.type === "string" ? LIGHT_WEAPON_MASTERY[weapon.type] : undefined;
+    if (baseMastery) {
+      if (!propertyNames.includes("Light")) propertyNames.push("Light");
+      if (!propertyNames.some((p) => WEAPON_MASTERY_PROPERTIES.includes(p))) propertyNames.push(baseMastery);
+    }
     const masteryCandidate = propertyNames.find((p) => WEAPON_MASTERY_PROPERTIES.includes(p));
     const mastery =
       masteryCandidate && hasMasteryAccess(weapon.type || weapon.name, masteryCandidate, data) ? masteryCandidate : undefined;

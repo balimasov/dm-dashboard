@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { parseDdbCharacter } from "./ddbParser";
+import { computeAttacks } from "./ddbParser/attacks";
 import { Character } from "./types";
 import { formatModifier } from "./format";
 import { savingThrowBonus } from "./characterMath";
@@ -808,5 +809,27 @@ describe("ruleset — read from the sourcebook of the character's class", () => 
     const raw = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "barbarian-path-of-the-wild-heart-20.json"), "utf8"));
     for (const c of raw.data.classes) c.definition.sources = [];
     expect(parseDdbCharacter(raw, { ...blank, ruleset: "2024" }).ruleset).toBe("2024");
+  });
+});
+
+describe("a magic weapon built on a Light base weapon", () => {
+  const sunBlade = (properties: Array<{ name: string }>) => ({
+    inventory: [{ equipped: true, definition: { name: "Blade of the First Dawn", filterType: "Weapon", type: "Shortsword", attackType: 1, categoryId: 2, damage: { diceString: "1d6" }, damageType: "Radiant", properties, rarity: "Rare" } }],
+    actions: { class: [{ name: "Vex (Shortsword)" }] },
+    modifiers: { race: [], class: [], background: [], item: [], feat: [], condition: [] },
+  });
+  const attacksOf = (properties: Array<{ name: string }>) =>
+    computeAttacks(sunBlade(properties) as never, { str: 13, dex: 18, con: 10, int: 10, wis: 10, cha: 10 }, 3, []).find((a) => a.name === "Blade of the First Dawn")!;
+
+  test("keeps Light and the Vex mastery when the item lists only its own Finesse tag", () => {
+    const blade = attacksOf([{ name: "Finesse" }]);
+    expect(blade.properties).toEqual(expect.arrayContaining(["Finesse", "Light"]));
+    expect(blade.mastery).toBe("Vex");
+  });
+
+  test("does not double up when the item already lists everything", () => {
+    const blade = attacksOf([{ name: "Finesse" }, { name: "Light" }, { name: "Vex" }]);
+    expect(blade.properties.filter((p) => p === "Light")).toHaveLength(1);
+    expect(blade.mastery).toBe("Vex");
   });
 });

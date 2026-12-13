@@ -385,3 +385,25 @@ describe("two weapons, smites and two spells in a turn", () => {
     });
   });
 });
+
+describe("Lilith's Blade of the First Dawn: Finesse, Light, Vex", () => {
+  const blade = (over = {}) => makeAttack({ id: "b", name: "Blade of the First Dawn", attackBonus: 9, damage: "1d6 +6", properties: ["Finesse", "Light"], mastery: "Vex", weaponType: "Shortsword", ...over });
+  const scimitar = makeAttack({ id: "sc", name: "Scimitar", attackBonus: 9, damage: "1d6 +4", properties: ["Finesse", "Light"], mastery: "Nick", weaponType: "Scimitar" });
+
+  test("as a Light weapon it can pair with a second equipped Light weapon", () => {
+    const lilith = makeCharacter({ ruleset: "2024", className: "Paladin", level: 5, features: [makeFeature("Extra Attack"), makeFeature("Two-Weapon Fighting")], attacks: [blade(), scimitar] });
+    const d = characterDamage(lilith, ctx, "rested", 3);
+    expect(d.sources.some((s) => s.label.endsWith("off-hand ×1"))).toBe(true);
+  });
+
+  test("a sheet synced before Light was filled in (only Finesse) is still Light through its base weapon", () => {
+    const stale = blade({ properties: ["Finesse"], mastery: undefined });
+    const lilith = makeCharacter({ ruleset: "2024", className: "Paladin", level: 5, features: [makeFeature("Extra Attack")], attacks: [stale, scimitar] });
+    expect(characterDamage(lilith, ctx, "rested", 3).sources.some((s) => s.label.endsWith("off-hand ×1"))).toBe(true);
+  });
+
+  test("with only the Blade equipped there is no second weapon to fight with", () => {
+    const lilith = makeCharacter({ ruleset: "2024", className: "Paladin", level: 5, features: [makeFeature("Two-Weapon Fighting")], attacks: [blade()] });
+    expect(characterDamage(lilith, ctx, "rested", 3).sources.some((s) => s.label.includes("off-hand"))).toBe(false);
+  });
+});
