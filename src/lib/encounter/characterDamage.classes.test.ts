@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseDdbCharacter } from "../ddbParser";
 import { Character } from "../types";
 import { characterDamage } from "./characterDamage";
+import { chanceLines, damageChips, damageText, timesText } from "./core/terms";
 import { DamageContext } from "./damageContext";
 import { makeAttack, makeCharacter, makeFeature, makeSpell } from "./encounterTestUtils";
 
@@ -475,16 +476,17 @@ describe("every row explains itself the same way: chance, damage, times — and 
     "sorcerer-draconic-sorcery-20", "warlock-fiend-patron-20", "wizard-diviner-20", "alor-fighter-two-weapons-6", "lilith-paladin-two-weapons-6",
   ];
 
-  test.each(names)("%s: each real row has calc.damage and calc.times, a chance when it rolls, and a ref that exists on the sheet", (name) => {
+  test.each(names)("%s: each real row has typed terms (chance steps, a damage figure, a count), and a ref that exists on the sheet", (name) => {
     const c = load(name);
     const d = characterDamage(c, ctx, "rested", 5);
     for (const s of d.sources) {
       if (s.label === "Manual correction") continue;
-      expect(s.calc, s.label).toBeDefined();
-      expect(s.calc!.damage.length, s.label).toBeGreaterThan(0);
-      expect(s.calc!.times.length, s.label).toBeGreaterThan(0);
-      // A chance never carries the damage number, and a damage line never carries a percentage of hitting: they are kept apart.
-      expect(s.calc!.damage, s.label).not.toMatch(/% to hit|% that/);
+      expect(s.terms, s.label).toBeDefined();
+      expect(s.terms!.times.count, s.label).toBeGreaterThan(0);
+      // Every step is a percentage in 0–100, and the text of each part is non-empty: the three parts are kept apart.
+      for (const step of s.terms!.chance) expect(step.pct, s.label).toBeGreaterThanOrEqual(0);
+      expect(damageText(s.terms!.damage).length, s.label).toBeGreaterThan(0);
+      expect(timesText(s.terms!.times).length, s.label).toBeGreaterThan(0);
       if (s.ref) {
         const found = s.ref.kind === "weapon" ? c.attacks.some((a) => a.name === s.ref!.name) : s.ref.kind === "spell" ? c.knownSpells.some((sp) => sp.name === s.ref!.name) : c.features.some((f) => f.name === s.ref!.name);
         expect(found, `${s.label} → ${s.ref.kind} ${s.ref.name}`).toBe(true);
@@ -496,8 +498,9 @@ describe("every row explains itself the same way: chance, damage, times — and 
     const d = characterDamage(load("alor-fighter-two-weapons-6"), { armorClass: 14, saveBonus: () => 2, areaTargets: 3 }, "rested", 4);
     const main = d.sources[0];
     expect(main.ref).toEqual({ kind: "weapon", name: "Whisper of the Underdark" });
-    expect(main.calc?.chance).toMatch(/^80% to hit \(\+9 vs AC 14\), 5% to crit$/);
-    expect(main.calc?.damage).toMatch(/^9\.5 per hit \(1d6 \+ 6\); a crit adds 3\.5$/);
-    expect(main.calc?.times).toBe("2 attacks of the Attack action");
+    expect(chanceLines(main.terms!.chance).map((l) => `${l.pct}% ${l.text}`)).toEqual(["80% attack +9 vs AC 14 (avg), crit 5%"]);
+    expect(damageText(main.terms!.damage)).toBe("1d6 + 6 = 9.5");
+    expect(damageChips(main.terms!.damage).map((c) => c.label)).toEqual(["crit +3.5"]);
+    expect(timesText(main.terms!.times)).toBe("2 × per Attack action");
   });
 });

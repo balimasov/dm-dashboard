@@ -26,15 +26,60 @@ export const NEUTRAL_CONTEXT: DamageContext = {
 export const FORECAST_ROUNDS = 10;
 
 /**
- * How a damage figure is reached, in three parts that are never mixed in one expression: the `chance` that it happens (to hit, to fail a
- * save, that one of several attacks hits), the `damage` when it does, and `times` — how often per turn or round. The figure of the row
- * is chance × damage × times, spelled out part by part.
+ * How a damage figure is reached, in three typed parts that are never mixed in one expression: the `chance` that it happens (a chain of
+ * steps, each with its own percentage), the `damage` when it does, and `times` — how often. The figure of a row is
+ * chance × damage × times. Every source of damage, whatever it is (weapon, spell, feature, item, a creature's action), fills the same
+ * fields, so every row reads the same way and nothing is written per ability. `terms.ts` has the builders and the text of each part.
  */
-export interface DamageCalc {
-  /** Absent when it always happens (Action Surge repeating the attacks, Magic Missile). */
-  chance?: string;
-  damage: string;
-  times: string;
+export type ChanceStep =
+  /** A rider's condition: at least one of `of` attacks hits (`need: "hit"`) or crits (`"crit"`). */
+  | { kind: "trigger"; need: "hit" | "crit"; of: number; pct: number }
+  /** An attack roll against the average AC; `crit` is the chance of a critical hit (0 when it does not matter). */
+  | { kind: "attack"; bonus: number; ac: number; adv?: "advantage" | "disadvantage"; /** What gives the advantage, when the sheet says. */ advFrom?: string[]; pct: number; crit: number }
+  /** The target fails a saving throw (`bonus` is the enemies' average bonus). */
+  | { kind: "save"; ability: string; dc: number; bonus: number; pct: number }
+  /** The roll of the weapon it rides on (Hex, Divine Favor). */
+  | { kind: "inherit"; from: string; pct: number }
+  /** A recharge ability: used in round 1, then only when it has recharged. */
+  | { kind: "recharge"; pct: number };
+
+export type DamageFigure =
+  | {
+      kind: "dice";
+      /** "1d6 + 6", "2d10", or a flat number. */
+      dice: string;
+      average: number;
+      type?: string;
+      /** What a critical hit adds. */
+      critExtra?: number;
+      /** What happens to the damage on a successful save. */
+      onSave?: "half" | "none";
+      /** Corrections folded into the figure (the advantage an attack gives up). */
+      adjust?: Array<{ label: string; value: number }>;
+    }
+  /** Several named amounts in one row (a creature's legendary or lair options, a Multiattack's mix). */
+  | { kind: "parts"; parts: Array<{ label: string; average: number }> }
+  /** A source that is listed but deals nothing in the forecast. */
+  | { kind: "none"; reason: string };
+
+export type TimesUnit = "attack action" | "bonus action" | "turn" | "hit" | "crit" | "cast" | "round" | "use";
+export type TimesTag = "concentration" | "legendary" | "lair" | "one slot" | "free cast" | "carried";
+
+export interface DamageTerms {
+  /** Steps whose percentages multiply; empty = it always happens. */
+  chance: ChanceStep[];
+  damage: DamageFigure;
+  times: {
+    count: number;
+    per: TimesUnit;
+    /** A burst or area effect: how many targets it hits. */
+    targets?: number;
+    /** A limited resource: how many uses (of its maximum) the fight has. */
+    uses?: { left: number; max?: number };
+    /** It is used in `used` of the `of` rounds the forecast covers. */
+    rounds?: { used: number; of: number };
+    tags?: TimesTag[];
+  };
 }
 
 /** What a source of damage uses up in a turn — see `DamageSource.economy`. */
@@ -61,8 +106,8 @@ export interface DamageSource {
   label: string;
   /** The sheet entry this row comes from, so the table can show the app's own hint for it: a weapon's, a spell's or a feature's on a character, or an action/trait of a creature's stat block. */
   ref?: { kind: "weapon" | "spell" | "feature" | "trait" | "item"; name: string };
-  /** How the number is reached, always in the same three parts — see `DamageCalc`. */
-  calc?: DamageCalc;
+  /** How the number is reached, always in the same three typed parts — see `DamageTerms`. */
+  terms?: DamageTerms;
   /** One extra sentence a DM needs beside the numbers (what costs the bonus action, why a use is skipped…). */
   note?: string;
   /**

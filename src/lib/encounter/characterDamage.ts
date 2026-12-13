@@ -1,13 +1,14 @@
 import { Attack, AttackRoutineOverride, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
-import { ActionKind, CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
+import { ActionKind, CombatantDamage, DamageContext, DamageSource, DamageTerms, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
+import { attackStep, diceFigure, inheritStep, saveStep, times as timesOf, triggerStep, weaponFigure } from "./core/terms";
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { featureCoverage } from "./coverage";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { sustainedSpell } from "./spellRules";
 import { consumableUses } from "./core/consumables";
 import { abilityUses } from "./core/abilities";
-import { optionCalc, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
+import { optionTerms, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
 import { abilityModifier } from "@/lib/characterMath";
 import { LIGHT_WEAPON_MASTERY } from "@/lib/types";
 
@@ -19,11 +20,6 @@ const countOf = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
 /** Which kind of sheet entry a catalog rule was matched against, for the row's hint. */
 function refOf(rule: { appliesTo?: "feature" | "spell" | "weapon" }, name: string): DamageSource["ref"] {
   return { kind: rule.appliesTo === "spell" ? "spell" : rule.appliesTo === "weapon" ? "weapon" : "feature", name };
-}
-
-/** Hit chance of one attack of `routine` against the context's armor class. */
-function breakdownHit(routine: AttackRoutine, ctx: DamageContext): number {
-  return routineBreakdown(routine, ctx.armorClass).hitChance;
 }
 
 export { parseHitOrDc };
@@ -64,10 +60,10 @@ function spellExpected(spell: KnownSpell, ctx: DamageContext, slotLevel: number 
   return option ? optionDamage(option, ctx, slotLevel) : 0;
 }
 
-/** The same figure spelled out in its three parts: chance, damage, times. */
-function spellCalc(spell: KnownSpell, ctx: DamageContext, slotLevel: number = spell.level): DamageCalc {
+/** The same figure spelled out in its three typed parts: chance, damage, times. */
+function spellTerms(spell: KnownSpell, ctx: DamageContext, slotLevel: number = spell.level): DamageTerms {
   const option = spellOption(spell);
-  return option ? optionCalc(option, ctx, slotLevel) : { damage: "—", times: "—" };
+  return option ? optionTerms(option, ctx, slotLevel) : { chance: [], damage: { kind: "none", reason: "no damage data" }, times: timesOf(1, "cast") };
 }
 
 function dedupe(spells: KnownSpell[]): KnownSpell[] {
@@ -235,7 +231,7 @@ interface Pick {
   /** What this use costs: an action spell replaces the attacks, a bonus-action spell or a Smite adds to them, a reaction spell comes on top. */
   economy?: ActionKind;
   detail?: string;
-  calc?: DamageCalc;
+  terms?: DamageTerms;
   note?: string;
   ref?: DamageSource["ref"];
   hint?: string;
@@ -257,7 +253,7 @@ interface LimitedRider {
   gain: number;
   uses: number;
   detail: string;
-  calc: DamageCalc;
+  terms: DamageTerms;
   note?: string;
   ref?: DamageSource["ref"];
   hint: string;
@@ -333,16 +329,19 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   });
   // Quickened Spell (2 sorcery points): a spell with a casting time of an action is cast with the bonus action, leaving the action for a cantrip or weapon.
   const quickenedCasts = c.features.some((f) => /^(Metamagic: )?Quickened Spell/i.test(f.name)) ? Math.floor((limitedUses(c, /Sorcery Points/i, mode) ?? 0) / 2) : 0;
-  const smiteCalc = (level: number): DamageCalc => ({
-    chance: `${pct(1 - (1 - hitChance) ** attacks)} that at least one of ${countOf(attacks, "attack")} hits; a crit (${pct(1 - (1 - critChance) ** attacks)}) doubles the dice`,
-    damage: `${Math.min(5, 1 + Math.max(1, level))}d8 = ${r1(diceAverage(Math.min(5, 1 + Math.max(1, level)), 8))}`,
-    times: "once per turn, one spell slot (or the free cast)",
-  });
+  const smiteTerms = (level: number): DamageTerms => {
+    const dice = Math.min(5, 1 + Math.max(1, level));
+    return {
+      chance: [triggerStep("hit", attacks, 1 - (1 - hitChance) ** attacks)],
+      damage: diceFigure(`${dice}d8`, diceAverage(dice, 8), { type: "radiant", critExtra: r1(diceAverage(dice, 8)) }),
+      times: timesOf(1, "turn", { tags: [level === 0 ? "free cast" : "one slot"] }),
+    };
+  };
   const bonusFree = (r: number) => !bonus.everyRound && !(r === 0 && bonus.castInRoundOne);
 
   // Everything the character can spend a token on, as data: what paying costs, what it adds, how it is booked. One list feeds one planner.
   const uses: PlanUse[] = [];
-  const spellPick = (spell: KnownSpell, level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, calc: spellCalc(spell, ctx, level) });
+  const spellPick = (spell: KnownSpell, level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, terms: spellTerms(spell, ctx, level) });
   for (const spell of actionSpells) {
     uses.push({
       economy: "action",
@@ -386,7 +385,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
       gain: (level) => diceAverage(Math.min(5, 1 + Math.max(1, level)), 8) * pHitOnce,
       label: (level) => `Divine Smite (${level === 0 ? "free cast, no slot" : `level ${level} slot`})`,
       spell: smite,
-      pick: (level) => ({ ref: { kind: "spell" as const, name: "Divine Smite" }, calc: smiteCalc(level), note: smiteCostsBonus ? "Added on top of the basic attack." : undefined }),
+      pick: (level) => ({ ref: { kind: "spell" as const, name: "Divine Smite" }, terms: smiteTerms(level), note: smiteCostsBonus ? "Added on top of the basic attack." : undefined }),
     });
   }
   // A carried item or an active ability with its own dice: one use per token, on the action (replaces the attacks) or the bonus action (added to them).
@@ -399,7 +398,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
       label: () => consumable.item.name,
       pick: () => ({
         ref: consumable.option.ref,
-        calc: { ...optionCalc(consumable.option, ctx), times: consumable.kind === "feature" ? `one use — ${consumable.uses} ${consumable.uses === 1 ? "use" : "uses"} available` : `one ${consumable.item.name.toLowerCase()} used — ${consumable.uses} carried` },
+        terms: { ...optionTerms(consumable.option, ctx, 0, "use"), times: { ...optionTerms(consumable.option, ctx, 0, "use").times, count: 1, per: "use", uses: { left: consumable.uses }, tags: consumable.kind === "feature" ? [] : ["carried"] } },
         note: consumable.kind === "feature" ? "An active ability, read from D&D Beyond's own dice." : "A carried item, used up once thrown.",
       }),
     });
@@ -478,7 +477,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
                   gain,
                   economy: round === 0 ? ("action" as ActionKind) : tick,
                   ref: { kind: "spell" as const, name: spell.name },
-                  calc: { ...spellCalc(spell, ctx, level), times: kind.mode === "zone" ? "cast once with the action, then hits everyone in the area every round while you concentrate" : "cast once; later each round your action repeats it, when that beats the basic attacks" },
+                  terms: { ...spellTerms(spell, ctx, level), times: { ...spellTerms(spell, ctx, level).times, count: 1, per: "round", tags: ["concentration"] } },
                   note: kind.mode === "zone" ? "Replaces the basic attack in round 1; the later rounds cost nothing more." : "Replaces the basic attack in the rounds it is used.",
                   detail,
                 },
@@ -504,7 +503,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     gain: (level: number) => spellExpected(spell, ctx, level),
     label: (level: number) => `${spell.name} (level ${level} slot)`,
     spell,
-    pick: (level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, calc: { ...spellCalc(spell, ctx, level), times: "once per round, as a reaction on an enemy's turn" }, note: "Comes on top of everything else: the reaction is separate from the action and the bonus action." }),
+    pick: (level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, terms: { ...spellTerms(spell, ctx, level), times: { ...spellTerms(spell, ctx, level).times, count: 1, per: "round" } }, note: "Comes on top of everything else: the reaction is separate from the action and the bonus action." }),
   }));
   if (reactionUses.length > 0) {
     const pool = [...remaining].sort((a, b) => b - a);
@@ -537,7 +536,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
       onlyRound: 0,
       ignoreBlocked: true,
       ref: { kind: "feature", name: "Action Surge" },
-      calc: { chance: `${pct(hitChance)} to hit, as in the Attack action`, damage: `the same attacks again, without the once-per-turn riders (expected ${r1(repeatable)})`, times: "once, in round 1" },
+      terms: { chance: [inheritStep("Attack action", hitChance)], damage: { kind: "parts", parts: [{ label: "the Attack action again, without the once-per-turn riders", average: repeatable }] }, times: timesOf(1, "use", { rounds: { used: 1, of: rounds } }) },
       note: "Action Surge grants an extra action, so it does not use the turn's own.",
       detail: "A second Attack action in round 1 (Action Surge grants an extra action, so it does not use the turn's own)",
       hint: "",
@@ -552,7 +551,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
       // A rider that costs the bonus action needs a round where it is still free: not the round of a Hex cast or a Smite.
       if (rider.economy === "bonus" && (!bonusFree(r) || picks.some((p) => p.round === r && p.economy === "bonus"))) continue;
       extra[r] += rider.gain;
-      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: rider.economy, detail: rider.detail, calc: rider.calc, note: rider.note, ref: rider.ref, hint: rider.hint || undefined, from: rider.from || undefined });
+      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: rider.economy, detail: rider.detail, terms: rider.terms, note: rider.note, ref: rider.ref, hint: rider.hint || undefined, from: rider.from || undefined });
       left -= 1;
     }
   }
@@ -663,7 +662,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const riders: DamageSource[] = [];
     const limited: LimitedRider[] = [];
     const concentrationRiders: Array<{ source: DamageSource; free: boolean }> = [];
-    let forgoAdvantage: { match: MatchedRule; value: number; detail: string; calc: DamageCalc } | null = null;
+    let forgoAdvantage: { match: MatchedRule; value: number; detail: string; terms: DamageTerms } | null = null;
     if (core) {
       const pHit = 1 - (1 - core.hit) ** core.attacks;
       const pCrit = 1 - (1 - core.crit) ** core.attacks;
@@ -675,31 +674,33 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         const effect = rule.effect;
         let value = 0;
         let detail = "";
-        let calc: DamageCalc | undefined;
-        const anyHit = `${pct(pHit)} ${core.attacks === 1 ? hitWord : `that at least one of ${core.attacks} attacks ${routine ? "hits" : "makes the target fail"}`}`;
+        let terms: DamageTerms | undefined;
+        // What a rider waits for: a hit of the routine (at least one of its attacks), or, for a saving-throw cantrip, the target failing its save.
+        const trigger = routine ? [triggerStep("hit", core.attacks, pHit)] : [inheritStep("cantrip's failed save", pHit)];
+        const riderDamage = (dice: string, average: number) => diceFigure(dice, average);
         if (effect.kind === "damageOncePerTurn" && conditionHolds(effect.when, effectCtx)) {
           value = quantityAverage(effect.amount, effectCtx) * pHit;
           detail = `${quantityText(effect.amount, effectCtx)} once per turn × ${pct(pHit)} that an attack hits`;
-          calc = { chance: anyHit, damage: `${quantityText(effect.amount, effectCtx)} = ${r1(quantityAverage(effect.amount, effectCtx))}`, times: "once per turn" };
+          terms = { chance: trigger, damage: riderDamage(quantityText(effect.amount, effectCtx), quantityAverage(effect.amount, effectCtx)), times: timesOf(1, "turn") };
         } else if (effect.kind === "damagePerHit" && conditionHolds(effect.when, effectCtx)) {
           value = quantityAverage(effect.amount, effectCtx) * core.attacks * core.hit;
           detail = `${quantityText(effect.amount, effectCtx)} on every hit × ${core.attacks} ${core.attacks === 1 ? "attack" : "attacks"} × ${pct(core.hit)} ${hitWord}`;
-          calc = { chance: `${pct(core.hit)} ${hitWord}`, damage: `${quantityText(effect.amount, effectCtx)} = ${r1(quantityAverage(effect.amount, effectCtx))} per hit`, times: `on every hit — ${countOf(core.attacks, "attack")}` };
+          terms = { chance: [inheritStep(routine ? "weapon hit" : "failed save", core.hit)], damage: riderDamage(quantityText(effect.amount, effectCtx), quantityAverage(effect.amount, effectCtx)), times: timesOf(core.attacks, "hit") };
         } else if (effect.kind === "rerollWeaponDice" && best?.attack && routine && routine.diceCount > 0) {
           const gain = expectedBestOfTwo(routine.diceCount, routine.dieSides) - diceAverage(routine.diceCount, routine.dieSides);
           value = gain * pHit;
           detail = `the better of two ${routine.diceCount}d${routine.dieSides} rolls (+${r1(gain)}) once per turn × ${pct(pHit)} that an attack hits`;
-          calc = { chance: anyHit, damage: `+${r1(gain)} (the better of two ${routine.diceCount}d${routine.dieSides} rolls averages ${r1(expectedBestOfTwo(routine.diceCount, routine.dieSides))}, one roll ${r1(diceAverage(routine.diceCount, routine.dieSides))})`, times: "once per turn" };
+          terms = { chance: trigger, damage: diceFigure(`better of two ${routine.diceCount}d${routine.dieSides}`, gain), times: timesOf(1, "turn") };
         } else if (effect.kind === "bonusAttackOnCrit" && routine && best?.attack && conditionHolds(effect.when, effectCtx)) {
           value = pCrit * routineDamage({ ...routine, attacks: 1 }, ctx.armorClass);
           detail = `a bonus attack when one of ${routine.attacks} attacks crits (${pct(pCrit)}); a kill would also trigger it, but kills are not forecast`;
-          calc = { chance: `${pct(pCrit)} that ${routine.attacks === 1 ? "the attack" : `one of ${routine.attacks} attacks`} is a critical hit, then ${pct(breakdownHit(routine, ctx))} that the bonus attack hits`, damage: `${r1(damagePerHit(routine))} per hit (one more attack)`, times: "once per crit, with the bonus action" };
+          terms = { chance: [triggerStep("crit", routine.attacks, pCrit), attackStep({ ...routine, attacks: 1 }, ctx, false)], damage: diceFigure(`${routine.diceCount}d${routine.dieSides}${routine.modifier ? ` ${routine.modifier > 0 ? "+" : "−"} ${r1(Math.abs(routine.modifier))}` : ""}`, damagePerHit(routine)), times: timesOf(1, "crit") };
         } else if ((effect.kind === "weaponDieFloor" || effect.kind === "weaponDieRerollLow") && routine && best?.attack && routine.diceCount > 0 && conditionHolds(effect.when, effectCtx)) {
           const lifted = effect.kind === "weaponDieFloor" ? dieAverageLifted(routine.dieSides, "floor", effect.min) : dieAverageLifted(routine.dieSides, "reroll", effect.upTo);
           const perDie = lifted - (routine.dieSides + 1) / 2;
           value = perDie * routine.diceCount * routine.attacks * core.hit;
           detail = `+${r1(perDie)} on each of ${routine.diceCount} d${routine.dieSides} × ${routine.attacks} attacks × ${pct(core.hit)} to hit`;
-          calc = { chance: `${pct(core.hit)} to hit`, damage: `+${r1(perDie)} per die × ${countOf(routine.diceCount, "die")} (d${routine.dieSides}) = ${r1(perDie * routine.diceCount)} per hit`, times: `on every hit — ${countOf(routine.attacks, "attack")}` };
+          terms = { chance: [inheritStep("weapon hit", core.hit)], damage: diceFigure(`+${r1(perDie)} on each of ${routine.diceCount} d${routine.dieSides}`, perDie * routine.diceCount), times: timesOf(routine.attacks, "hit") };
         } else if (effect.kind === "forgoAdvantage" && routine && best?.attack && routine.advantage === "advantage" && effectCtx.reckless) {
           // One attack gives up its advantage for the extra dice: worth it only when that beats what the lost advantage was worth.
           const plainRoutine: AttackRoutine = { ...routine, advantage: "normal", attacks: 1 };
@@ -708,7 +709,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           const lost = routineDamage({ ...plainRoutine, advantage: "advantage" }, ctx.armorClass) - routineDamage(plainRoutine, ctx.armorClass);
           const gain = quantityAverage(effect.amount, effectCtx) * plain.hitChance;
           if (gain - lost > 0) {
-            forgoAdvantage = { match: matched, value: gain - lost, calc: { chance: `${pct(plain.hitChance)} to hit without advantage (${pct(withAdv.hitChance)} with it)`, damage: `${quantityText(effect.amount, effectCtx)} = ${r1(quantityAverage(effect.amount, effectCtx))} extra, minus ${r1(lost)} that the attack loses without advantage`, times: "one attack per turn" }, detail: `${quantityText(effect.amount, effectCtx)} × ${pct(plain.hitChance)} to hit without advantage (${r1(gain)}), minus ${r1(lost)} lost by not having advantage on that one attack (${pct(withAdv.hitChance)} → ${pct(plain.hitChance)})` };
+            forgoAdvantage = { match: matched, value: gain - lost, terms: { chance: [inheritStep("attack, rolled without advantage", plain.hitChance)], damage: diceFigure(quantityText(effect.amount, effectCtx), quantityAverage(effect.amount, effectCtx), { adjust: [{ label: "the attack loses its advantage", value: -lost }] }), times: timesOf(1, "turn") }, detail: `${quantityText(effect.amount, effectCtx)} × ${pct(plain.hitChance)} to hit without advantage (${r1(gain)}), minus ${r1(lost)} lost by not having advantage on that one attack (${pct(withAdv.hitChance)} → ${pct(plain.hitChance)})` };
           }
           continue;
         } else if (effect.kind === "limitedDamage" && core && conditionHolds(effect.when, effectCtx)) {
@@ -724,7 +725,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           const uses = limitedUses(c, effect.uses, mode) ?? effect.defaultUses;
           const gain = quantityAverage(effect.amount, effectCtx) * chance;
           if (gain > 0 && uses > 0) {
-            limited.push({ label: feature.name, economy: "free", ref: refOf(rule, feature.name), calc: { chance: `${anyHit}${effect.save ? `, then ${pct(failChance)} that the target fails its save` : ""}`, damage: `${quantityText(effect.amount, effectCtx)} = ${r1(quantityAverage(effect.amount, effectCtx))}`, times: `${countOf(uses, "use")} — one per round from round 1` }, gain, uses, from: feature.source, hint: rule.hint, detail: `${quantityText(effect.amount, effectCtx)} on a hit × ${pct(pHit)} that an attack hits${savePart}; ${uses} ${uses === 1 ? "use" : "uses"}, one per round from round 1` });
+            limited.push({ label: feature.name, economy: "free", ref: refOf(rule, feature.name), terms: { chance: [...trigger, ...(effect.save ? [saveStep(effect.save.ability, formulaValue(effect.save.dc, effectCtx), ctx, failChance)] : [])], damage: riderDamage(quantityText(effect.amount, effectCtx), quantityAverage(effect.amount, effectCtx)), times: timesOf(1, "round", { uses: { left: uses } }) }, gain, uses, from: feature.source, hint: rule.hint, detail: `${quantityText(effect.amount, effectCtx)} on a hit × ${pct(pHit)} that an attack hits${savePart}; ${uses} ${uses === 1 ? "use" : "uses"}, one per round from round 1` });
           }
           continue;
         }
@@ -735,7 +736,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           dropped.push(`${feature.name} needs a bonus action, and ${bonusUser} already uses it every round`);
           continue;
         }
-        const source: DamageSource = { label: feature.name, ref: refOf(rule, feature.name), economy, detail, calc, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value };
+        const source: DamageSource = { label: feature.name, ref: refOf(rule, feature.name), economy, detail, terms, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value };
         if (rule.concentration) {
           const free = c.resources.some((r) => r.name.replace(/[’‘]/g, "'").startsWith(feature.name) && (mode === "rested" ? r.max : r.current) > 0);
           if (free || slotsLeft) concentrationRiders.push({ source, free });
@@ -765,7 +766,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         uses: 1,
         from: "Item",
         ref: { kind: "weapon", name: used.name },
-        calc: { chance: `${pct(pHitWeapon)} that ${swings === 1 ? "the swing hits" : `one of ${swings} swings hits`}, then ${pct(fail)} that the target fails the save`, damage: `${used.extraDamage} = ${r1(average)}`, times: "once — the bonus action coats the blade" },
+        terms: { chance: [triggerStep("hit", swings, pHitWeapon), saveStep(ability, dc, ctx, fail)], damage: diceFigure(`${extra.diceCount}d${extra.dieSides}${extra.modifier ? ` ${extra.modifier > 0 ? "+" : "−"} ${extra.modifier}` : ""}`, average, { type: used.extraDamage?.replace(/[\d\s+d−-]+/i, "").toLowerCase() || undefined }), times: timesOf(1, "use", { uses: { left: 1, max: 1 } }) },
         note: "The poison is not added to every hit: it is one coating, dealt by the next hit.",
         hint: coat.rule.status === "modeled" ? coat.rule.hint : "",
         detail: `${used.extraDamage} once, when the coated blade hits (${Math.round(pHitWeapon * 100)}% that one of ${swings} ${swings === 1 ? "swing hits" : "swings hits"}) and the target fails its save (${Math.round(fail * 100)}%); the bonus action is spent coating it, and it is not added to every hit`,
@@ -780,7 +781,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       riders.push({ ...source, economy: "free", note: `Cast with the bonus action of round 1${free ? " (a free cast)" : " using your smallest spell slot"}, then kept up by concentration — it costs nothing after that.`, detail: `${source.detail}; cast with the bonus action of round 1${free ? " (a free cast)" : " using your smallest spell slot"}, then kept up by concentration — it costs nothing after that` });
       reserveSlot = !free;
     }
-    if (forgoAdvantage) riders.push({ label: forgoAdvantage.match.feature.name, ref: { kind: "feature", name: forgoAdvantage.match.feature.name }, economy: "free", calc: forgoAdvantage.calc, detail: forgoAdvantage.detail, hint: forgoAdvantage.match.rule.status === "modeled" ? forgoAdvantage.match.rule.hint : undefined, from: forgoAdvantage.match.feature.source, standard: forgoAdvantage.value, perRound: forgoAdvantage.value, opening: forgoAdvantage.value });
+    if (forgoAdvantage) riders.push({ label: forgoAdvantage.match.feature.name, ref: { kind: "feature", name: forgoAdvantage.match.feature.name }, economy: "free", terms: forgoAdvantage.terms, detail: forgoAdvantage.detail, hint: forgoAdvantage.match.rule.status === "modeled" ? forgoAdvantage.match.rule.hint : undefined, from: forgoAdvantage.match.feature.source, standard: forgoAdvantage.value, perRound: forgoAdvantage.value, opening: forgoAdvantage.value });
 
     const ridersTotal = riders.reduce((t, x) => t + x.standard, 0);
     const sneak = breakdown && routine ? sneakExpected(c, best?.attack, breakdown.hitChance, routine.attacks + (offRoutine ? 1 : 0)) : 0;
@@ -860,15 +861,13 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
 
   // ---- Where the numbers come from: the basic routine (and Sneak Attack), then what spending resources adds per round.
   const sources: DamageSource[] = [];
-  /** An attack roll in its three parts: the chance to hit (and to crit), the damage of one hit, and how many attacks. */
-  const attackCalc = (r: AttackRoutine, b: ReturnType<typeof routineBreakdown>, times: string): DamageCalc => {
-    const dice = diceAverage(r.diceCount, r.dieSides);
-    const how = r.advantage === "advantage" ? (advantageFrom.length > 0 ? `, advantage from ${advantageFrom.join(", ")}` : ", advantage") : r.advantage === "disadvantage" ? ", disadvantage" : "";
-    const modText = r.modifier ? ` ${r.modifier > 0 ? "+" : "−"} ${r1(Math.abs(r.modifier))}` : "";
+  /** An attack roll in its three typed parts: the chance to hit (and to crit), the damage of one hit, and how many attacks. */
+  const attackTerms = (r: AttackRoutine, count: number, per: "attack action" | "bonus action"): DamageTerms => {
+    const step = attackStep(r, ctx);
     return {
-      chance: `${pct(b.hitChance)} to hit (${r.attackBonus >= 0 ? "+" : ""}${r.attackBonus} vs AC ${Math.round(ctx.armorClass)}${how}), ${pct(b.critChance)} to crit`,
-      damage: `${r1(dice + r.modifier)} per hit (${r.diceCount}d${r.dieSides}${modText}); a crit adds ${r1(dice)}`,
-      times,
+      chance: [step.kind === "attack" && r.advantage === "advantage" && advantageFrom.length > 0 ? { ...step, advFrom: advantageFrom } : step],
+      damage: weaponFigure(r.diceCount, r.dieSides, r.modifier),
+      times: timesOf(count, per),
     };
   };
   if (routine && breakdown) {
@@ -881,7 +880,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       label: `${routineLabel} ×${actionAttacks}`,
       ref: mainRef,
       economy: "action",
-      calc: attackCalc(routine, breakdown, `${countOf(actionAttacks, "attack")} of the Attack action`),
+      terms: attackTerms(routine, actionAttacks, "attack action"),
       detail: `${countOf(actionAttacks, "attack")} of the Attack action${advText}`,
       standard: perAttack * actionAttacks,
       perRound: perAttack * actionAttacks,
@@ -892,7 +891,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         label: `${bonusStrikes > 1 ? "Flurry of Blows" : "Martial Arts"} ×${bonusStrikes}`,
         ref: { kind: "feature", name: bonusStrikes > 1 ? "Flurry of Blows" : "Martial Arts" },
         economy: "bonus",
-        calc: attackCalc(routine, breakdown, `${countOf(bonusStrikes, "strike")} with the bonus action`),
+        terms: attackTerms(routine, bonusStrikes, "bonus action"),
         detail: `${countOf(bonusStrikes, "strike")} with the bonus action${advText}`,
         standard: perAttack * bonusStrikes,
         perRound: perAttack * bonusStrikes,
@@ -906,7 +905,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         label: `${off.attack.name} off-hand ×1`,
         ref: { kind: "weapon", name: off.attack.name },
         economy: off.economy,
-        calc: attackCalc(offRoutine, routineBreakdown(offRoutine, ctx.armorClass), off.economy === "action" ? "one extra attack, part of the Attack action" : "one extra attack, with the bonus action"),
+        terms: attackTerms(offRoutine, 1, off.economy === "action" ? "attack action" : "bonus action"),
         note: `${off.economy === "action" ? `A different Light weapon, made as part of the Attack action because ${off.attack.name} has Nick.` : "A different Light weapon, made with the bonus action."} ${off.style ? "The Two-Weapon Fighting style adds the ability modifier to its damage." : "Its damage has no ability modifier (no Two-Weapon Fighting style)."}`,
         detail: `${off.economy === "action" ? `One extra attack with a different Light weapon as part of the Attack action (${off.attack.name} has Nick)` : "One attack with a different Light weapon as a bonus action"}; ${off.style ? "the Two-Weapon Fighting style adds the ability modifier to its damage" : "no ability modifier on its damage (no Two-Weapon Fighting style)"}`,
         standard: offDamage,
@@ -920,7 +919,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         label: "Sneak Attack",
         ref: { kind: "feature", name: "Sneak Attack" },
         economy: "free",
-        calc: { chance: `${pct(1 - (1 - breakdown.hitChance) ** swings)} that at least one of ${countOf(swings, "attack")} hits`, damage: `${Math.ceil(c.level / 2)}d6 = ${r1(sneakAttackAverage(c))}`, times: "once per turn" },
+        terms: { chance: [triggerStep("hit", swings, 1 - (1 - breakdown.hitChance) ** swings)], damage: diceFigure(`${Math.ceil(c.level / 2)}d6`, sneakAttackAverage(c)), times: timesOf(1, "turn") },
         detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`,
         standard: sneak,
         perRound: sneak,
@@ -935,7 +934,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       label: routineLabel,
       ref: { kind: "spell", name: routineLabel },
       economy: "action",
-      calc: cantrip ? spellCalc(cantrip, ctx) : { chance: `${pct(core.hit)} that the target fails its save`, damage: "—", times: "one cast" },
+      terms: cantrip ? spellTerms(cantrip, ctx) : { chance: [inheritStep("target failing its save", core.hit)], damage: { kind: "none", reason: "no damage data" }, times: timesOf(1, "cast") },
       detail: `Saving-throw cantrip: its damage × ${Math.round(core.hit * 100)}% that the target fails its save`,
       standard: attackDamage,
       perRound: attackDamage,
@@ -943,7 +942,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     });
     sources.push(...riders);
   }
-  const byLabel = new Map<string, { rounds: number; total: number; first: number; economy?: ActionKind; detail?: string; calc?: DamageCalc; note?: string; ref?: DamageSource["ref"]; hint?: string; from?: string }>();
+  const byLabel = new Map<string, { rounds: number; total: number; first: number; economy?: ActionKind; detail?: string; terms?: DamageTerms; note?: string; ref?: DamageSource["ref"]; hint?: string; from?: string }>();
   for (const pick of current.picks) {
     if (pick.round >= len && pick.round !== 0) continue;
     const entry = byLabel.get(pick.label) ?? { rounds: 0, total: 0, first: 0 };
@@ -954,7 +953,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     if (pick.round === 0) entry.first += pick.gain;
     entry.economy ??= pick.economy;
     entry.detail ??= pick.detail;
-    entry.calc ??= pick.calc;
+    entry.terms ??= pick.terms;
     entry.note ??= pick.note;
     entry.ref ??= pick.ref;
     entry.hint ??= pick.hint;
@@ -969,7 +968,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       economy,
       detail: entry.detail ?? `${how} in ${entry.rounds} of the ${len} target ${len === 1 ? "round" : "rounds"}; counted as the extra over the basic attack`,
       ref: entry.ref,
-      calc: entry.calc ? { ...entry.calc, times: /slot\)|free cast/.test(label) && entry.calc.times && entry.economy !== "free" ? `${entry.calc.times} — in ${entry.rounds} of the ${len} target rounds` : entry.calc.times } : undefined,
+      terms: entry.terms && /slot\)|free cast/.test(label) && entry.economy !== "free" ? { ...entry.terms, times: { ...entry.terms.times, rounds: { used: entry.rounds, of: len } } } : entry.terms,
       note: entry.note,
       hint: entry.hint,
       from: entry.from,

@@ -1,6 +1,7 @@
 import { AbilityScores, CreatureAttack, CreatureTrait, KnownSpell } from "@/lib/types";
-import { AttackRoutine, routineBreakdown, routineDamage } from "../attackRoutine";
-import { ActionKind, DamageCalc, DamageContext } from "../damageContext";
+import { AttackRoutine, routineDamage } from "../attackRoutine";
+import { ActionKind, DamageContext, DamageTerms } from "../damageContext";
+import { attackStep, diceFigure, diceText, r1, saveStep, times } from "./terms";
 import { diceAverage, parseDamage } from "../dice";
 import { multiHit, upcastDice } from "../spellRules";
 
@@ -89,35 +90,30 @@ export function optionDamage(option: CombatOption, ctx: DamageContext, slotLevel
   return average * times;
 }
 
-const pct = (p: number) => `${Math.round(p * 100)}%`;
-const r1 = (n: number) => Math.round(n * 10) / 10;
-
-/** The figure of `optionDamage`, spelled out in its three parts: chance, damage, times. */
-export function optionCalc(option: CombatOption, ctx: DamageContext, slotLevel: number = option.scaling?.baseLevel ?? 0): DamageCalc {
-  const { diceCount, times } = scaled(option, slotLevel);
+/** The figure of `optionDamage`, spelled out in its three typed parts: chance, damage, times. `per` is what one run of the option is: a cast, an attack action, a use. */
+export function optionTerms(option: CombatOption, ctx: DamageContext, slotLevel: number = option.scaling?.baseLevel ?? 0, per: "cast" | "use" = "cast"): DamageTerms {
+  const { diceCount, times: count } = scaled(option, slotLevel);
   const average = optionPerHit(option, slotLevel);
   const { dieSides, modifier } = option.damage;
-  const diceText = diceCount > 0 ? `${diceCount}d${dieSides}${modifier ? ` ${modifier > 0 ? "+" : "−"} ${r1(Math.abs(modifier))}` : ""}` : `${r1(modifier)}`;
+  const dice = diceText(diceCount, dieSides, modifier);
+  const type = option.types[0];
   if (option.roll.kind === "attack") {
     const routine = optionRoutine(option, slotLevel);
-    const b = routineBreakdown(routine, ctx.armorClass);
-    const adv = routine.advantage === "advantage" ? ", advantage" : routine.advantage === "disadvantage" ? ", disadvantage" : "";
     return {
-      chance: `${pct(b.hitChance)} to hit (${routine.attackBonus >= 0 ? "+" : ""}${routine.attackBonus} vs AC ${Math.round(ctx.armorClass)}${adv}), ${pct(b.critChance)} to crit`,
-      damage: `${diceText} = ${r1(average)} per hit; a crit adds ${r1(diceAverage(diceCount, dieSides))}`,
-      times: times > 1 ? `${times} attacks` : "one attack",
+      chance: [attackStep(routine, ctx)],
+      damage: diceFigure(dice, average, { type, ...(diceCount > 0 ? { critExtra: r1(diceAverage(diceCount, dieSides)) } : {}) }),
+      times: times(count, per),
     };
   }
   if (option.roll.kind === "save") {
     const fail = 1 - saveSuccess(ctx, option.roll.ability, option.roll.dc);
-    const half = option.roll.half > 0 ? "; half on a successful save" : "; nothing on a successful save";
     return {
-      chance: `${pct(fail)} that a target fails its save (DC ${option.roll.dc} ${option.roll.ability.toUpperCase()})`,
-      damage: `${diceText} = ${r1(average)}${half}`,
-      times: option.roll.area ? `one use on ${Math.round(ctx.areaTargets)} ${Math.round(ctx.areaTargets) === 1 ? "target" : "targets"}` : "one use",
+      chance: [saveStep(option.roll.ability, option.roll.dc, ctx, fail)],
+      damage: diceFigure(dice, average, { type, onSave: option.roll.half > 0 ? "half" : "none" }),
+      times: times(1, per, option.roll.area ? { targets: Math.round(ctx.areaTargets) } : {}),
     };
   }
-  return { damage: `${diceText} = ${r1(average)}${times > 1 ? " per missile" : ""}`, times: times > 1 ? `${times} missiles, which never miss` : "one use" };
+  return { chance: [], damage: diceFigure(dice, average, { type }), times: times(count, per) };
 }
 
 // ---------------------------------------------------------------------------

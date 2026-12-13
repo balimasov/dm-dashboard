@@ -8,7 +8,8 @@ import { creatureDamage } from "../creatureDamage";
 import { DamageContext } from "../damageContext";
 import { makeAttack, makeCharacter, makeCreature, makeFeature, makeSpell, makeTrait } from "../encounterTestUtils";
 import { CHARACTER_ECONOMY, creatureEconomy, emptyTurn, ledgerViolations } from "./economy";
-import { optionCalc, optionDamage, spellOption } from "./options";
+import { optionTerms, optionDamage, spellOption } from "./options";
+import { chanceLines, timesChips } from "./terms";
 import { traitSaveOption } from "./extractCreature";
 
 const ctx: DamageContext = { armorClass: 15, saveBonus: () => 2, areaTargets: 3 };
@@ -31,7 +32,7 @@ describe("options: one damage math for a spell and a stat-block action", () => {
     expect(option.cost.availability).toBeCloseTo(2 / 6, 5);
     expect(option.roll).toMatchObject({ kind: "save", half: 0.5, area: true });
     expect(optionDamage(option, ctx)).toBeCloseTo(56 * (0.6 + 0.5 * 0.4) * 3, 5);
-    expect(optionCalc(option, ctx).chance).toMatch(/60% that a target fails its save \(DC 15 DEX\)/);
+    expect(chanceLines(optionTerms(option, ctx).chance).map((l) => `${l.pct}% ${l.text}`)[0]).toMatch(/^60% target fails DC 15 DEX/);
   });
 
   test("a spell that heals or only buffs is not an option", () => {
@@ -157,7 +158,9 @@ describe("consumables: a carried item is spent like a slot, in the rounds it add
     const row = d.sources.find((s) => s.label === "Acid (vial)")!;
     expect(row.economy).toBe("action");
     expect(row.ref).toEqual({ kind: "item", name: "Acid (vial)" });
-    expect(row.calc?.times).toMatch(/3 carried/);
+    expect(row.terms?.times.uses?.left).toBe(3);
+    expect(row.terms?.times.tags).toContain("carried");
+    expect(timesChips(row.terms!.times)).toContain("carried");
     expect(d.opening).toBeGreaterThan(d.standard);
     expect(d.schedule[3]).toBeCloseTo(d.standard, 5);
   });

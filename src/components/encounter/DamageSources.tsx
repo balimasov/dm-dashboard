@@ -1,5 +1,6 @@
 import { Character, Creature, RARITY_COLOR } from "@/lib/types";
-import { ActionKind, DamageCalc, DamageSource, TurnLedger } from "@/lib/encounter/damageContext";
+import { ActionKind, DamageSource, DamageTerms, TurnLedger } from "@/lib/encounter/damageContext";
+import { chanceLines, chanceProduct, damageChips, damageText, timesChips, timesText } from "@/lib/encounter/core/terms";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { AttackHintPanel } from "@/components/ui/AttackDisplay";
 import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
@@ -72,19 +73,62 @@ function hasSheetHint(source: DamageSource, character?: Character, creature?: Cr
   return character.features.some((f) => f.name === ref.name);
 }
 
-/** How the number is reached, always the same three parts in the same order: the chance, the damage, how often. */
-function CalcLines({ calc }: { calc: DamageCalc }) {
-  const parts: Array<[string, string]> = [];
-  if (calc.chance) parts.push(["Chance", calc.chance]);
-  parts.push(["Damage", calc.damage], ["Times", calc.times]);
+/** A small extra beside a part of the formula (a crit bonus, how many targets, uses left): a dashed MetaBadge, pink for a crit. */
+function Extra({ label, crit }: { label: string; crit?: boolean }) {
+  return <MetaBadge uppercase={false} label={label} colorClassName={`${crit ? CHIP_TONE_CLASSES.pink : CHIP_TONE_CLASSES.neutral} border-dashed`} />;
+}
+
+/** How the number is reached, always the same three parts in the same order — chance, damage, times — written by one grammar (`core/terms.ts`). */
+function CalcLines({ terms }: { terms: DamageTerms }) {
+  const chance = chanceLines(terms.chance);
+  const total = chanceProduct(terms.chance);
+  const timesExtras = timesChips(terms.times);
   return (
     <dl className="mt-0.5 space-y-0.5 text-xs">
-      {parts.map(([label, text]) => (
-        <div key={label} className="flex gap-2">
-          <dt className="w-14 shrink-0 text-slate-500">{label}</dt>
-          <dd className="min-w-0 text-slate-300">{text}</dd>
-        </div>
-      ))}
+      <div className="flex gap-2">
+        <dt className="w-14 shrink-0 text-slate-500">Chance</dt>
+        <dd className="min-w-0 text-slate-300">
+          {chance.length === 0 ? (
+            <>
+              <b className="font-semibold text-slate-100">100%</b> automatic
+            </>
+          ) : (
+            <>
+              {chance.map((line, i) => (
+                <span key={i}>
+                  {i > 0 && <span className="px-1 text-slate-500">→</span>}
+                  <b className="font-semibold text-slate-100">{line.pct}%</b> {line.text}
+                </span>
+              ))}
+              {chance.length > 1 && (
+                <>
+                  <span className="px-1 text-slate-500">=</span>
+                  <b className="font-semibold text-slate-100">{Math.round(total * 100)}%</b>
+                </>
+              )}
+            </>
+          )}
+        </dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="w-14 shrink-0 text-slate-500">Damage</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-slate-300">
+          <b className="font-semibold text-slate-100">{damageText(terms.damage)}</b>
+          {terms.damage.kind === "dice" && terms.damage.type && <span className="text-slate-400">{terms.damage.type}</span>}
+          {damageChips(terms.damage).map((chip) => (
+            <Extra key={chip.label} label={chip.label} crit={chip.tone === "crit"} />
+          ))}
+        </dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="w-14 shrink-0 text-slate-500">Times</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-slate-300">
+          <b className="font-semibold text-slate-100">{timesText(terms.times)}</b>
+          {timesExtras.map((label) => (
+            <Extra key={label} label={label} />
+          ))}
+        </dd>
+      </div>
     </dl>
   );
 }
@@ -168,7 +212,7 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
                       {source.from && !hasSheetHint(source, character, creature) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
                     </div>
                     {source.hint && !hasSheetHint(source, character, creature) && <div className="text-xs text-slate-400">{source.hint}</div>}
-                    {source.calc ? <CalcLines calc={source.calc} /> : <div className={MUTED_LABEL_CLS}>{source.detail}</div>}
+                    {source.terms ? <CalcLines terms={source.terms} /> : <div className={MUTED_LABEL_CLS}>{source.detail}</div>}
                     {source.note && <div className={`mt-0.5 ${MUTED_LABEL_CLS}`}>{source.note}</div>}
                   </td>
                   {FIGURES.map((f) => (
