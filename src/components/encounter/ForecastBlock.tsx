@@ -1,4 +1,7 @@
+"use client";
+
 import { EncounterCalculation } from "@/lib/encounter/calculate";
+import { useElementWidth } from "@/hooks/useElementWidth";
 import { ToolkitCard } from "@/components/ui/ToolkitCard";
 import { num } from "./format";
 
@@ -12,9 +15,10 @@ function Tile({ label, value, tone, sub }: { label: string; value: React.ReactNo
   );
 }
 
-const W = 760;
+/** The widest the chart is drawn; on a narrower screen it is drawn at the screen's own width, so its text is never scaled down. */
+const MAX_W = 760;
+const MIN_W = 260;
 const H = 250;
-const PAD = 44;
 
 /**
  * Round-by-round forecast as a race: the enemy HP and the party HP left after
@@ -24,6 +28,11 @@ const PAD = 44;
  * fall) shows how it got there.
  */
 export function ForecastBlock({ calc, targetRounds, open, onToggle }: { calc: EncounterCalculation; targetRounds: number; open: boolean; onToggle: () => void }) {
+  const [chartRef, measured] = useElementWidth<HTMLDivElement>();
+  const W = Math.min(MAX_W, Math.max(MIN_W, measured || MAX_W));
+  // On a phone the chart has little room: tighter margins, but the text stays 12–14 px — a screen pixel per viewBox unit.
+  const compact = W < 520;
+  const PAD = compact ? 26 : 44;
   const { forecast, endRound, partyHpStart } = calc.duration;
   const enemyStart = calc.enemy.hp;
   const last = forecast[forecast.length - 1];
@@ -62,7 +71,7 @@ export function ForecastBlock({ calc, targetRounds, open, onToggle }: { calc: En
           <g key={round}>
             <circle cx={x(round)} cy={y(value)} r={4} className={fill} />
             {label && (
-              <text x={x(round)} y={y(value) + (value >= otherValue ? -9 : 20)} className={text} fontSize={12} fontWeight={700} textAnchor="middle">
+              <text x={x(round)} y={y(value) + (value >= otherValue ? -9 : 20)} className={text} fontSize={compact ? 13 : 12} fontWeight={700} textAnchor="middle">
                 {num(value)}
               </text>
             )}
@@ -95,17 +104,19 @@ export function ForecastBlock({ calc, targetRounds, open, onToggle }: { calc: En
               sub={`${num(partyShare * 100)}% of the party's HP left`}
             />
           </div>
-          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Enemy and party HP by round">
+          <div ref={chartRef}>
+          <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full" role="img" aria-label="Enemy and party HP by round">
             <line x1={PAD} x2={W - PAD} y1={H - 50} y2={H - 50} className="stroke-slate-800" />
             <line x1={x(targetRounds)} x2={x(targetRounds)} y1={14} y2={H - 50} className="stroke-amber-400" strokeDasharray="4 4" />
             {Array.from({ length: n + 1 }, (_, round) => (
-              <text key={round} x={x(round)} y={H - 8} className="fill-slate-500" fontSize={11} textAnchor="middle">
+              <text key={round} x={x(round)} y={H - 8} className="fill-slate-500" fontSize={compact ? 12 : 11} textAnchor="middle">
                 {round === 0 ? "start" : `R${round}`}
               </text>
             ))}
             {series(enemyPoints, partyPoints, "stroke-red-400", "fill-red-400", "fill-red-400")}
             {series(partyPoints, enemyPoints, "stroke-emerald-500", "fill-emerald-500", "fill-emerald-500")}
           </svg>
+          </div>
           <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-400">
             <span className="flex items-center gap-1.5">
               <i className="inline-block h-2.5 w-2.5 rounded-full bg-red-400" />
