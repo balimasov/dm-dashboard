@@ -17,14 +17,23 @@ function Labeled({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-function Gaps({ gaps }: { gaps: string[] }) {
-  if (gaps.length === 0) return null;
+/** What the figure leaves out, as a card of its own under the table — one line per reason, so a DM can see what to correct by hand. */
+function Gaps({ gaps, coverage }: { gaps: string[]; coverage?: CoverageReport }) {
+  if (gaps.length === 0 && !coverage) return null;
   return (
-    <ul className="space-y-0.5 text-xs text-amber-300">
-      {gaps.map((gap) => (
-        <li key={gap}>⚠ {gap}</li>
-      ))}
-    </ul>
+    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+      {gaps.length > 0 && (
+        <>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-400">Not counted</h4>
+          <ul className="space-y-0.5 text-xs text-amber-200">
+            {gaps.map((gap) => (
+              <li key={gap}>{gap.replace(/^Not counted — /, "")}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <Coverage coverage={coverage} />
+    </div>
   );
 }
 
@@ -71,8 +80,7 @@ export function AllyEditPanel({
           </>
         )}
       </div>
-      <Gaps gaps={row.gaps} />
-      <Coverage coverage={row.coverage} />
+      <Gaps gaps={row.gaps} coverage={row.coverage} />
       <DamageSources sources={row.sources} ledger={row.ledger} character={row.character} creature={row.creature} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack: AttackRoutineOverride | undefined) => onChange({ attack })} />
     </div>

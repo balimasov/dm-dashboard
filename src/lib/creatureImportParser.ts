@@ -1,3 +1,4 @@
+import { creatureMechanicsReview } from "@/lib/encounter/core/extractCreature";
 import { load as loadYaml } from "js-yaml";
 import {
   AbilityScores,
@@ -486,6 +487,7 @@ export function parseCreatureImportYaml(text: string): CreatureImportOutcome {
   };
 
   const ownerCharacterName = isBlank(parsed.ownerCharacter) ? undefined : readString(parsed.ownerCharacter);
+  warnings.push(...creatureMechanicsReview(input.traits ?? []));
 
   return { ok: true, result: { input, ownerCharacterName }, warnings };
 }

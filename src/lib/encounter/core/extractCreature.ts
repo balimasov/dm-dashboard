@@ -157,3 +157,24 @@ export function traitSaveOption(trait: CreatureTrait): CombatOption | null {
 }
 
 export { diceAverage };
+
+/**
+ * What the engine could not read from a stat block, found once when it is imported so the DM can fix it there rather than meet a gap
+ * in a forecast later: a Multiattack with no readable attack count, a save-based action whose damage dice are not in its text, and an
+ * action whose text names a saving throw while its structured `save` is missing.
+ */
+export function creatureMechanicsReview(traits: CreatureTrait[]): string[] {
+  const out: string[] = [];
+  for (const trait of traits) {
+    if (/^multiattack/i.test(trait.name) && multiattackPlan(trait.description) === null) {
+      out.push(`${trait.name}: кількість атак не прочитано з тексту — рахуватиметься одна атака.`);
+    }
+    if (trait.save && trait.group !== "trait" && /damage|шкод/i.test(trait.description ?? "") && traitSaveOption(trait) === null) {
+      out.push(`${trait.name}: рятунок є, але кубиків шкоди в описі не знайдено — шкода не рахуватиметься.`);
+    }
+    if (!trait.save && !trait.attack && /\bDC\s*\d+\b[^.]*saving throw/i.test(trait.description ?? "") && /\d+d\d+/.test(trait.description ?? "") && trait.group !== "trait") {
+      out.push(`${trait.name}: в описі є рятунок із шкодою, але поле "save" не заповнене — шкода не рахуватиметься.`);
+    }
+  }
+  return out;
+}

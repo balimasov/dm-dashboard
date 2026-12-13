@@ -255,3 +255,12 @@ describe("N per day and recharge: how often a limited action is available", () =
     }
   });
 });
+
+import { creatureMechanicsReview } from "./extractCreature";
+describe("creatureMechanicsReview", () => {
+  test("flags what the engine could not read, and nothing for a clean block", () => {
+    expect(creatureMechanicsReview([{ name: "Multiattack", group: "action", description: "The beast attacks in a frenzy." }])).toHaveLength(1);
+    expect(creatureMechanicsReview([{ name: "Multiattack", group: "action", description: "The dragon makes three attacks." }])).toEqual([]);
+    expect(creatureMechanicsReview([{ name: "Fire Breath", group: "action", description: "Each creature must make a DC 15 Dexterity saving throw, taking 20 (6d6) fire damage." }])).toHaveLength(1);
+  });
+});

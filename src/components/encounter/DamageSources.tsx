@@ -92,16 +92,36 @@ function CalcLines({ calc }: { calc: DamageCalc }) {
 /** One line per round of what the character spends — a round that lists two bonus actions is a bug in the data. */
 function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
   const rows = ledger.slice(0, 3);
+  const extras = rows.some((t) => t.legendary.length > 0 || t.lair.length > 0);
   return (
-    <div className="mt-3 border-t border-slate-800 pt-2">
-      <h5 className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">Action economy per round</h5>
-      <ul className={`space-y-0.5 ${MUTED_LABEL_CLS}`}>
-        {rows.map((turn, r) => (
-          <li key={r}>
-            <b className="font-semibold text-slate-300">Round {r + 1}</b> — Action: {turn.action.join(" + ") || "—"} · Bonus action: {turn.bonus.join(" + ") || "—"} · Reaction: {turn.reaction.join(" + ") || "—"}{turn.legendary.length > 0 && <> · Legendary ({turn.legendarySpent}): {turn.legendary.join(" + ")}</>}{turn.lair.length > 0 && <> · Lair: {turn.lair.join(" + ")}</>}
-          </li>
-        ))}
-      </ul>
+    <div className="mt-3 overflow-x-auto rounded-lg border border-slate-800 p-3">
+      <h5 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Action economy per round</h5>
+      <table className="w-full min-w-[480px] text-xs text-slate-400">
+        <thead>
+          <tr>
+            <th className={TH_LEFT}>Round</th>
+            <th className={TH_LEFT}>Action</th>
+            <th className={TH_LEFT}>Bonus action</th>
+            <th className={TH_LEFT}>Reaction</th>
+            {extras && <th className={TH_LEFT}>Legendary / lair</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((turn, r) => (
+            <tr key={r} className="border-t border-slate-800/60 align-top">
+              <td className="py-1 pr-2 font-semibold text-slate-300">{r + 1}</td>
+              <td className="py-1 pr-2">{turn.action.join(" + ") || "—"}</td>
+              <td className="py-1 pr-2">{turn.bonus.join(" + ") || "—"}</td>
+              <td className="py-1 pr-2">{turn.reaction.join(" + ") || "—"}</td>
+              {extras && (
+                <td className="py-1">
+                  {[turn.legendary.length > 0 ? `Legendary (${turn.legendarySpent}): ${turn.legendary.join(" + ")}` : "", turn.lair.length > 0 ? `Lair: ${turn.lair.join(" + ")}` : ""].filter(Boolean).join(" · ") || "—"}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
