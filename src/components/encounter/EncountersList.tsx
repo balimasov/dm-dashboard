@@ -61,7 +61,7 @@ export function EncountersList({
                   </button>
                   {calc && (
                     <p className={MUTED_BODY_CLS}>
-                      <span className={`font-semibold ${RATING_TEXT_CLS[calc.official.difficulty]}`}>{calc.official.difficulty}</span> · {num(calc.official.xp)} XP · {calc.enemy.creatures} {calc.enemy.creatures === 1 ? "creature" : "creatures"} · {encounter.targetRounds} {encounter.targetRounds === 1 ? "round" : "rounds"}
+                      <span className={`font-semibold ${RATING_TEXT_CLS[calc.official.difficulty]}`}>{calc.official.difficulty}</span> · {num(calc.official.xp)} XP · Combatants {calc.allies.filter((a) => a.kind === "character" && a.included).length} vs {calc.enemy.creatures} · Duration ≈ {num(calc.duration.estimatedRounds, 1)} / {encounter.targetRounds}
                     </p>
                   )}
                 </div>
