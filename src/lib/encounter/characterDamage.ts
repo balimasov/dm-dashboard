@@ -5,7 +5,7 @@ import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { featureCoverage } from "./coverage";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { sustainedSpell } from "./spellRules";
-import { consumableUses, ConsumableUse } from "./core/consumables";
+import { consumableUses } from "./core/consumables";
 import { abilityUses } from "./core/abilities";
 import { optionCalc, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
 import { abilityModifier } from "@/lib/characterMath";
@@ -262,6 +262,29 @@ interface LimitedRider {
   ref?: DamageSource["ref"];
   hint: string;
   from: string;
+  /** Booked only in this round (0 = the first). */
+  onlyRound?: number;
+  /** Booked even in a round the plan has blocked (Action Surge is an action of its own). */
+  ignoreBlocked?: boolean;
+}
+
+/**
+ * One thing a resource token can be spent on, as data. The planner knows nothing about Divine Smite, Quickened Spell or a thrown vial:
+ * it only reads these fields — what paying takes (`pays`), what the use adds (`gain`, already net of the action it replaces), which part
+ * of the turn it books (`economy`), and how it is shown.
+ */
+interface PlanUse {
+  economy: ActionKind;
+  /** Whether this token (a slot level, 0 for a free cast, a negative number for an item or ability use) can pay for it. */
+  pays: (token: number) => boolean;
+  /** What it adds when paid with `token`. */
+  gain: (token: number) => number;
+  label: (token: number) => string;
+  /** The spell it casts — lets a sustained-spell plan skip it. */
+  spell?: KnownSpell;
+  /** Spends one of the character's Quickened Spell casts as well. */
+  needsQuickened?: boolean;
+  pick: (token: number) => Partial<Pick>;
 }
 
 /** The turn's bonus-action budget: who has already taken it, so a second bonus action is never booked in the same round. */
@@ -317,7 +340,72 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   });
   const bonusFree = (r: number) => !bonus.everyRound && !(r === 0 && bonus.castInRoundOne);
 
-  /** Greedy plan for the given slots: each round, the single best use — an action spell, a Smite or a bonus-action spell. */
+  // Everything the character can spend a token on, as data: what paying costs, what it adds, how it is booked. One list feeds one planner.
+  const uses: PlanUse[] = [];
+  const spellPick = (spell: KnownSpell, level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, calc: spellCalc(spell, ctx, level) });
+  for (const spell of actionSpells) {
+    uses.push({
+      economy: "action",
+      pays: (token) => token >= spell.level,
+      gain: (level) => spellExpected(spell, ctx, level) - standard,
+      label: (level) => `${spell.name} (${level === 0 ? "free cast, no slot" : `level ${level} slot`})`,
+      spell,
+      pick: (level) => ({ ...spellPick(spell, level), note: "Replaces the basic attack, so the row shows only the gain over it." }),
+    });
+    // Quickened: the same spell with the bonus action instead, on top of the basic action (which then can only be a cantrip or a weapon attack).
+    if (quickenedCasts > 0) {
+      uses.push({
+        economy: "bonus",
+        needsQuickened: true,
+        pays: (token) => token >= spell.level,
+        gain: (level) => spellExpected(spell, ctx, level),
+        label: (level) => `${spell.name} (quickened, ${level === 0 ? "free cast, no slot" : `level ${level} slot`})`,
+        spell,
+        pick: (level) => ({
+          ...spellPick(spell, level),
+          note: "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip.",
+          detail: "Quickened Spell (2 sorcery points): cast with the bonus action; the action itself goes to a cantrip or weapon attack — the turn's only other spell may be a cantrip",
+        }),
+      });
+    }
+  }
+  for (const spell of bonusSpells) {
+    uses.push({
+      economy: "bonus",
+      pays: (token) => token >= spell.level,
+      gain: (level) => spellExpected(spell, ctx, level),
+      label: (level) => `${spell.name} (level ${level} slot)`,
+      spell,
+      pick: (level) => ({ ...spellPick(spell, level), note: "Added on top of the basic attack." }),
+    });
+  }
+  if (smite) {
+    uses.push({
+      economy: smiteCostsBonus ? "bonus" : "free",
+      pays: (token) => token >= 0,
+      gain: (level) => diceAverage(Math.min(5, 1 + Math.max(1, level)), 8) * pHitOnce,
+      label: (level) => `Divine Smite (${level === 0 ? "free cast, no slot" : `level ${level} slot`})`,
+      spell: smite,
+      pick: (level) => ({ ref: { kind: "spell" as const, name: "Divine Smite" }, calc: smiteCalc(level), note: smiteCostsBonus ? "Added on top of the basic attack." : undefined }),
+    });
+  }
+  // A carried item or an active ability with its own dice: one use per token, on the action (replaces the attacks) or the bonus action (added to them).
+  consumables.forEach((consumable, index) => {
+    const kind = consumable.option.cost.kind;
+    uses.push({
+      economy: kind,
+      pays: (token) => token === -(index + 1),
+      gain: () => optionDamage(consumable.option, ctx) - (kind === "action" ? standard : 0),
+      label: () => consumable.item.name,
+      pick: () => ({
+        ref: consumable.option.ref,
+        calc: { ...optionCalc(consumable.option, ctx), times: consumable.kind === "feature" ? `one use — ${consumable.uses} ${consumable.uses === 1 ? "use" : "uses"} available` : `one ${consumable.item.name.toLowerCase()} used — ${consumable.uses} carried` },
+        note: consumable.kind === "feature" ? "An active ability, read from D&D Beyond's own dice." : "A carried item, used up once thrown.",
+      }),
+    });
+  });
+
+  /** Greedy plan for the given tokens: each round, the single best use that its economy and the turn's free actions allow. */
   const greedy = (pool: number[], blocked: Set<number>, skip: (s: KnownSpell) => boolean) => {
     const extra: number[] = Array.from({ length: rounds }, () => 0);
     const picks: Pick[] = [];
@@ -325,90 +413,28 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     let quickened = quickenedCasts;
     for (let r = 0; r < rounds && remaining.length > 0; r++) {
       if (blocked.has(r)) continue;
-      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind, quick: false, spell: undefined as KnownSpell | undefined, level: 0, consumable: undefined as ConsumableUse | undefined };
+      let best: { gain: number; index: number; use: PlanUse | undefined; level: number } = { gain: 0, index: -1, use: undefined, level: 0 };
       // `remaining` runs from the highest slot to the lowest, and a tie goes to the lower one: a smite maxes out at 5d8, so a 5th-level slot is not wasted on it.
-      remaining.forEach((level, index) => {
-        // A carried item: its own option, on the action (replaces the attacks) or the bonus action (added to them).
-        if (level < 0) {
-          const consumable = consumables[-level - 1];
-          const kind = consumable.option.cost.kind;
-          if (kind === "bonus" && !bonusFree(r)) return;
-          const g = optionDamage(consumable.option, ctx) - (kind === "action" ? standard : 0);
-          if (g > 1e-9 && g >= best.gain - 1e-9) best = { gain: g, index, label: consumable.item.name, economy: kind, quick: false, spell: undefined, level, consumable };
-          return;
-        }
+      remaining.forEach((token, index) => {
         let gain = 0;
-        let label = "";
-        let economy: ActionKind = "action";
-        let quick = false;
-        let chosen: KnownSpell | undefined;
-        for (const spell of actionSpells) {
-          if (spell.level > level || skip(spell)) continue;
-          const g = spellExpected(spell, ctx, level) - standard;
+        let chosen: PlanUse | undefined;
+        for (const use of uses) {
+          if (!use.pays(token) || (use.spell && skip(use.spell))) continue;
+          if (use.economy === "bonus" && !bonusFree(r)) continue;
+          if (use.needsQuickened && quickened <= 0) continue;
+          const g = use.gain(token);
           if (g > gain) {
             gain = g;
-            label = spell.name;
-            chosen = spell;
-            economy = "action";
-            quick = false;
-          }
-          // Quickened: the same spell with the bonus action instead, on top of the basic action (which then can only be a cantrip or a weapon attack).
-          if (quickened > 0 && bonusFree(r)) {
-            const q = spellExpected(spell, ctx, level);
-            if (q > gain) {
-              gain = q;
-              label = spell.name;
-              chosen = spell;
-            chosen = spell;
-              economy = "bonus";
-              quick = true;
-            }
+            chosen = use;
           }
         }
-        if (bonusFree(r)) {
-          for (const spell of bonusSpells) {
-            if (spell.level > level || skip(spell)) continue;
-            const g = spellExpected(spell, ctx, level);
-            if (g > gain) {
-              gain = g;
-              label = spell.name;
-              chosen = spell;
-            chosen = spell;
-              economy = "bonus";
-              quick = false;
-            }
-          }
-        }
-        if (smite && (!smiteCostsBonus || bonusFree(r))) {
-          const g = diceAverage(Math.min(5, 1 + Math.max(1, level)), 8) * pHitOnce;
-          if (g > gain) {
-            gain = g;
-            label = "Divine Smite";
-            chosen = smite;
-            economy = smiteCostsBonus ? "bonus" : "free";
-            quick = false;
-          }
-        }
-        if (gain > 1e-9 && gain >= best.gain - 1e-9) {
-          const where = level === 0 ? "free cast, no slot" : `level ${level} slot`;
-          best = { gain, index, label: `${label}${quick ? " (quickened, " : " ("}${where})`, economy, quick, spell: chosen, level, consumable: undefined };
-        }
+        if (chosen && gain > 1e-9 && gain >= best.gain - 1e-9) best = { gain, index, use: chosen, level: token };
       });
       // Nothing helps this round (its bonus action is spent, say) — a later round may still use a slot.
-      if (best.index < 0) continue;
+      if (best.index < 0 || !best.use) continue;
       extra[r] = best.gain;
-      const isSmite = best.spell?.name === "Divine Smite";
-      picks.push({
-        round: r,
-        label: best.label,
-        gain: best.gain,
-        economy: best.economy,
-        ref: best.consumable ? best.consumable.option.ref : best.spell ? { kind: "spell", name: best.spell.name } : undefined,
-        calc: best.consumable ? { ...optionCalc(best.consumable.option, ctx), times: best.consumable.kind === "feature" ? `one use — ${best.consumable.uses} ${best.consumable.uses === 1 ? "use" : "uses"} available` : `one ${best.consumable.item.name.toLowerCase()} used — ${best.consumable.uses} carried` } : best.spell ? (isSmite ? smiteCalc(best.level) : spellCalc(best.spell, ctx, best.level)) : undefined,
-        note: best.consumable ? (best.consumable.kind === "feature" ? "An active ability, read from D&D Beyond's own dice." : "A carried item, used up once thrown.") : best.quick ? "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip." : best.economy === "action" ? "Replaces the basic attack, so the row shows only the gain over it." : best.economy === "bonus" ? "Added on top of the basic attack." : undefined,
-        detail: best.quick ? "Quickened Spell (2 sorcery points): cast with the bonus action; the action itself goes to a cantrip or weapon attack — the turn's only other spell may be a cantrip" : undefined,
-      });
-      if (best.quick) quickened -= 1;
+      picks.push({ round: r, label: best.use.label(best.level), gain: best.gain, economy: best.use.economy, ...best.use.pick(best.level) });
+      if (best.use.needsQuickened) quickened -= 1;
       remaining.splice(best.index, 1);
     }
     return { extra, picks, remaining };
@@ -472,44 +498,62 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   }
 
   // A reaction spell (Hellish Rebuke) is cast on an enemy's turn: it comes on top, once a round, with a slot of its own.
-  if (reactionSpells.length > 0) {
+  const reactionUses: PlanUse[] = reactionSpells.map((spell) => ({
+    economy: "reaction" as ActionKind,
+    pays: (token: number) => token >= spell.level,
+    gain: (level: number) => spellExpected(spell, ctx, level),
+    label: (level: number) => `${spell.name} (level ${level} slot)`,
+    spell,
+    pick: (level: number) => ({ ref: { kind: "spell" as const, name: spell.name }, calc: { ...spellCalc(spell, ctx, level), times: "once per round, as a reaction on an enemy's turn" }, note: "Comes on top of everything else: the reaction is separate from the action and the bonus action." }),
+  }));
+  if (reactionUses.length > 0) {
     const pool = [...remaining].sort((a, b) => b - a);
     for (let r = 0; r < rounds && pool.length > 0; r++) {
-      let best = { gain: 0, index: -1, label: "", spell: undefined as KnownSpell | undefined, level: 0 };
-      pool.forEach((level, index) => {
-        if (level < 0) return;
-        for (const spell of reactionSpells) {
-          if (spell.level > level) continue;
-          const g = spellExpected(spell, ctx, level);
-          if (g > best.gain + 1e-9) best = { gain: g, index, label: `${spell.name} (level ${level} slot)`, spell, level };
+      let best = { gain: 0, index: -1, use: undefined as PlanUse | undefined, level: 0 };
+      pool.forEach((token, index) => {
+        if (token < 0) return;
+        for (const use of reactionUses) {
+          if (!use.pays(token)) continue;
+          const g = use.gain(token);
+          if (g > best.gain + 1e-9) best = { gain: g, index, use, level: token };
         }
       });
-      if (best.index < 0) break;
+      if (best.index < 0 || !best.use) break;
       extra[r] += best.gain;
-      picks.push({ round: r, label: best.label, gain: best.gain, economy: "reaction", ref: best.spell ? { kind: "spell", name: best.spell.name } : undefined, calc: best.spell ? { ...spellCalc(best.spell, ctx, best.level), times: "once per round, as a reaction on an enemy's turn" } : undefined, note: "Comes on top of everything else: the reaction is separate from the action and the bonus action." });
+      picks.push({ round: r, label: best.use.label(best.level), gain: best.gain, economy: "reaction", ...best.use.pick(best.level) });
       pool.splice(best.index, 1);
     }
   }
 
-  // Limited-use damage riders fall in the first rounds in which the character actually attacks; they ride on a hit, so they are free.
-  for (const rider of limited) {
+  // Pools without a spend decision — limited riders, Action Surge — booked into the rounds their `when` allows.
+  const pools: LimitedRider[] = [...limited];
+  if (c.features.some((f) => /^Action Surge/i.test(f.name)) && (limitedUses(c, /^Action Surge/i, mode) ?? 1) > 0) {
+    // A second Attack action repeats the attacks, not the once-per-turn riders. It costs no action of its own: it *is* an extra one.
+    pools.push({
+      label: "Action Surge",
+      economy: "action",
+      gain: repeatable,
+      uses: 1,
+      onlyRound: 0,
+      ignoreBlocked: true,
+      ref: { kind: "feature", name: "Action Surge" },
+      calc: { chance: `${pct(hitChance)} to hit, as in the Attack action`, damage: `the same attacks again, without the once-per-turn riders (expected ${r1(repeatable)})`, times: "once, in round 1" },
+      note: "Action Surge grants an extra action, so it does not use the turn's own.",
+      detail: "A second Attack action in round 1 (Action Surge grants an extra action, so it does not use the turn's own)",
+      hint: "",
+      from: "",
+    });
+  }
+  for (const rider of pools) {
     let left = rider.uses;
     for (let r = 0; r < rounds && left > 0; r++) {
-      if (blocked.has(r)) continue;
+      if (rider.onlyRound !== undefined && r !== rider.onlyRound) continue;
+      if (!rider.ignoreBlocked && blocked.has(r)) continue;
       // A rider that costs the bonus action needs a round where it is still free: not the round of a Hex cast or a Smite.
       if (rider.economy === "bonus" && (!bonusFree(r) || picks.some((p) => p.round === r && p.economy === "bonus"))) continue;
       extra[r] += rider.gain;
-      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: rider.economy, detail: rider.detail, calc: rider.calc, note: rider.note, ref: rider.ref, hint: rider.hint, from: rider.from });
+      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: rider.economy, detail: rider.detail, calc: rider.calc, note: rider.note, ref: rider.ref, hint: rider.hint || undefined, from: rider.from || undefined });
       left -= 1;
-    }
-  }
-
-  if (c.features.some((f) => /^Action Surge/i.test(f.name))) {
-    const uses = limitedUses(c, /^Action Surge/i, mode) ?? 1;
-    if (uses > 0) {
-      // A second Attack action repeats the attacks, not the once-per-turn riders. It costs no action of its own: it *is* an extra one.
-      extra[0] += repeatable;
-      picks.push({ round: 0, label: "Action Surge", gain: repeatable, economy: "action", ref: { kind: "feature", name: "Action Surge" }, calc: { chance: `${pct(hitChance)} to hit, as in the Attack action`, damage: `the same attacks again, without the once-per-turn riders (expected ${r1(repeatable)})`, times: "once, in round 1" }, note: "Action Surge grants an extra action, so it does not use the turn's own.", detail: "A second Attack action in round 1 (Action Surge grants an extra action, so it does not use the turn's own)" });
     }
   }
   return { perRound: extra, picks };
