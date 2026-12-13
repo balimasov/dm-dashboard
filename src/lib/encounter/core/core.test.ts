@@ -267,3 +267,26 @@ describe("creatureMechanicsReview", () => {
     expect(creatureMechanicsReview([{ name: "Fire Breath", group: "action", description: "Each creature must make a DC 15 Dexterity saving throw, taking 20 (6d6) fire damage." }])).toHaveLength(1);
   });
 });
+
+import { figureExplain, toHitExplain, toHitPercent } from "./terms";
+describe("explanations behind the damage figures", () => {
+  const dc = { armorClass: 14, saveBonus: () => 2, areaTargets: 3 };
+  test("a weapon row: the To hit figure, and a basic figure worked out from the same parts the row lists", () => {
+    const c = makeCharacter({ className: "Fighter", level: 5, stats: { str: 16, dex: 10, con: 12, int: 8, wis: 10, cha: 10 }, attacks: [makeAttack({ name: "Longsword", attackBonus: 6, damage: "1d8 +3" })], features: [makeFeature("Extra Attack")] });
+    const row = characterDamage(c, dc, "rested", 4).sources[0];
+    expect(toHitPercent(row.terms!.chance)).toBe(Math.round(row.terms!.chance[0].pct));
+    const toHit = toHitExplain(row.terms!);
+    expect(toHit.lines.join(" ")).toMatch(/d20 \+ 6 against the average AC 14/);
+    const basic = figureExplain(row, "standard");
+    expect(basic.lines.join(" ")).toMatch(/2 × \(\d+% to hit × 7\.5/);
+    // Burst equals basic for a plain attack — the hint says so rather than inventing a spend.
+    expect(figureExplain(row, "opening").summary).toMatch(/equals the basic figure/);
+  });
+  test("a resource row has no basic figure and says why; its average round is the gain times the rounds it is used in", () => {
+    const c = makeCharacter({ className: "Wizard", level: 5, stats: { str: 8, dex: 14, con: 12, int: 18, wis: 10, cha: 10 }, attacks: [makeAttack({ name: "Dagger", attackBonus: 4, damage: "1d4 +2" })], inventory: [{ id: "a", name: "Acid (vial)", quantity: 3, type: "Gear" } as never] });
+    const d = characterDamage(c, dc, "rested", 6);
+    const row = d.sources.find((s) => s.label === "Acid (vial)")!;
+    expect(figureExplain(row, "standard").summary).toMatch(/limited resource/);
+    expect(row.standard).toBe(0);
+  });
+});

@@ -1,12 +1,13 @@
 import { Character, Creature, RARITY_COLOR } from "@/lib/types";
 import { ActionKind, DamageSource, DamageTerms } from "@/lib/encounter/damageContext";
-import { chanceLines, chanceProduct, damageChips, damageText, timesChips, timesText } from "@/lib/encounter/core/terms";
+import { chanceLines, chanceProduct, damageChips, damageText, figureExplain, timesChips, timesText, toHitExplain, toHitPercent } from "@/lib/encounter/core/terms";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { AttackHintPanel } from "@/components/ui/AttackDisplay";
 import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
 import { FeatureHintPanel } from "@/components/ui/RecoveryBadge";
 import { CreatureAbilityHintPanel } from "@/components/CreatureAbilitiesPanel";
 import { ItemHintPanel } from "@/components/ui/ItemHintPanel";
+import { HintPanel } from "@/components/ui/HintPanel";
 import { MetaBadge } from "@/components/ui/MetaBadge";
 import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
 import { MUTED_LABEL_CLS } from "@/components/ui/typography";
@@ -70,6 +71,15 @@ function hasSheetHint(source: DamageSource, character?: Character, creature?: Cr
   if (ref.kind === "weapon") return character.attacks.some((a) => a.name === ref.name);
   if (ref.kind === "spell") return character.knownSpells.some((sp) => sp.name === ref.name);
   return character.features.some((f) => f.name === ref.name);
+}
+
+/** A number with the working behind it on hover — the same words as under the source's name, turned into a sum. */
+function Figure({ value, explanation }: { value: React.ReactNode; explanation: { title: string; summary: string; lines: string[] } }) {
+  return (
+    <InfoTooltip panel={<HintPanel title={explanation.title} description={explanation.summary} rows={explanation.lines} rowKey={(line) => line} renderRow={(line) => line} />}>
+      {value}
+    </InfoTooltip>
+  );
 }
 
 /** A small extra beside a part of the formula (a crit bonus, how many targets, uses left): a dashed MetaBadge, pink for a crit. */
@@ -151,6 +161,9 @@ export function DamageSources({ sources, character, creature }: { sources: Damag
             <thead>
               <tr>
                 <th className={TH_LEFT}>Source</th>
+                <th className={TH_WRAP}>
+                  <InfoLabel label="To hit" description="The chance that a source deals damage at all when it is used: to hit against the average AC, or that the target fails its save. Hover a figure for the working." />
+                </th>
                 {FIGURES.map((f) => (
                   <th key={f} className={TH_WRAP}>
                     <InfoLabel label={DMG_LABELS[f].label} description={DMG_LABELS[f].description} />
@@ -170,14 +183,28 @@ export function DamageSources({ sources, character, creature }: { sources: Damag
                     {source.hint && !hasSheetHint(source, character, creature) && <div className="text-xs text-slate-400">{source.hint}</div>}
                     {source.terms && <CalcLines terms={source.terms} />}
                   </td>
+                  <td className={TD}>
+                    {source.terms && toHitPercent(source.terms.chance) !== null ? <Figure value={`${toHitPercent(source.terms.chance)}%`} explanation={toHitExplain(source.terms)} /> : <span className="text-slate-600">—</span>}
+                  </td>
                   {FIGURES.map((f) => (
                     <td key={f} className={`${TD} ${source[f] === 0 ? "text-slate-600" : ""}`}>
-                      {source[f] === 0 ? "—" : num(source[f], 1)}
+                      {source[f] === 0 ? <span title={figureExplain(source, f).summary}>—</span> : <Figure value={num(source[f], 1)} explanation={figureExplain(source, f)} />}
                     </td>
                   ))}
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t border-slate-700 font-semibold text-slate-100">
+                <td className="px-2 py-1.5 text-left">Total</td>
+                <td />
+                {FIGURES.map((f) => (
+                  <td key={f} className={TD}>
+                    {num(sources.reduce((t, source) => t + source[f], 0), 1)}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}
