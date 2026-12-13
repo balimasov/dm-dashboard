@@ -323,21 +323,22 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const sources: DamageSource[] = [];
   const useSave = unlimitedSave !== undefined && unlimitedSave.total > attackDamage;
   if (useSave && unlimitedSave) {
-    sources.push({ label: unlimitedSave.name, detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
+    sources.push({ label: unlimitedSave.name, economy: "action", detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
   } else if (routine) {
     const breakdown = routineBreakdown(routine, ctx.armorClass);
     const dice = diceAverage(routine.diceCount, routine.dieSides);
     const detail = plan && !options.attack
       ? `Multiattack text: ${routine.attacks} attacks, each rated at the attack it names (hit chance vs AC ${Math.round(ctx.armorClass)})`
       : `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)`;
-    sources.push({ label: routineLabel, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
+    sources.push({ label: routineLabel, economy: "action", detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
   }
-  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
+  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", economy: "bonus", detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
   if (limitedSave) {
     const gain = Math.max(0, limitedSave.total - standardBase);
     if (gain > 0) {
       sources.push({
         label: limitedSave.name,
+        economy: "action",
         detail: `${limitedSave.detail}; replaces the basic attack — round 1 uses it, later rounds ${Math.round(limitedSave.perRoundChance * 100)}% of the time`,
         standard: 0,
         perRound: limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0,
@@ -347,10 +348,10 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   }
   if (legendary > 0) {
     const spent = legendaryPlan.used.map((u) => `${u.name} ×${u.times}`).join(", ");
-    sources.push({ label: "Legendary actions", detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
+    sources.push({ label: "Legendary actions", economy: "legendary", detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
   }
   for (const reaction of reactionAttacks) {
-    sources.push({ label: `Reaction · ${reaction.name}`, detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
+    sources.push({ label: `Reaction · ${reaction.name}`, economy: "reaction", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
   }
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {

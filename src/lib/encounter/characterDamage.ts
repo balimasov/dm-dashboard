@@ -1,8 +1,8 @@
 import { AbilityScores, Attack, AttackRoutineOverride, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
-import { CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
+import { ActionKind, CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
-import { EffectContext, MatchedRule, conditionHolds, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText } from "./combatRules";
+import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { multiHit, sustainedSpell, upcastDice } from "./spellRules";
 
 type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
@@ -22,22 +22,28 @@ function pSucceed(ctx: DamageContext, ability: keyof AbilityScores, dc: number):
 }
 
 /**
- * How many attacks one turn makes: Extra Attack (with Fighter's 11th/20th-level upgrades, or a Warlock's Thirsting Blade),
- * a Monk's Martial Arts bonus strike — which Flurry of Blows (3 strikes with Heightened Focus) turns into several while Focus Points last.
+ * How many attacks one turn makes, and with what: `action` attacks of the Attack action (Extra Attack, with Fighter's 11th/20th-level
+ * upgrades, or a Warlock's Thirsting Blade) and `bonus` strikes of the bonus action — a Monk's Martial Arts strike, which Flurry of
+ * Blows (3 strikes with Heightened Focus) turns into several while Focus Points last.
  */
-export function attacksPerTurn(c: Character, mode: EncounterResourceMode = "rested"): number {
-  let attacks = 1;
+export function attackSplit(c: Character, mode: EncounterResourceMode = "rested"): { action: number; bonus: number } {
+  let action = 1;
   if (c.features.some((f) => /^(Extra Attack|Thirsting Blade)/i.test(f.name))) {
-    attacks = c.className === "Fighter" ? (c.level >= 20 ? 4 : c.level >= 11 ? 3 : 2) : 2;
+    action = c.className === "Fighter" ? (c.level >= 20 ? 4 : c.level >= 11 ? 3 : 2) : 2;
   }
-  if (c.className === "Monk") attacks += 1;
-  let strikes = 1;
+  let bonus = c.className === "Monk" ? 1 : 0;
   for (const { rule } of matchRules(c)) {
     if (rule.status !== "modeled" || rule.effect.kind !== "bonusAttacks") continue;
     const uses = rule.effect.resource ? limitedUses(c, rule.effect.resource, mode) : null;
-    if (uses === null || uses > 0) strikes = Math.max(strikes, rule.effect.total);
+    if (uses === null || uses > 0) bonus = Math.max(bonus, rule.effect.total);
   }
-  return attacks + strikes - 1;
+  return { action, bonus };
+}
+
+/** All the attacks of one turn, the bonus-action strikes included. */
+export function attacksPerTurn(c: Character, mode: EncounterResourceMode = "rested"): number {
+  const { action, bonus } = attackSplit(c, mode);
+  return action + bonus;
 }
 
 function spellDice(spell: KnownSpell): ReturnType<typeof parseDamage> {
@@ -185,6 +191,8 @@ interface Pick {
   round: number;
   label: string;
   gain: number;
+  /** What this use costs: an action spell replaces the attacks, a bonus-action spell or a Smite adds to them, a reaction spell comes on top. */
+  economy?: ActionKind;
   detail?: string;
   hint?: string;
   from?: string;
@@ -207,66 +215,102 @@ interface LimitedRider {
   from: string;
 }
 
+/** The turn's bonus-action budget: who has already taken it, so a second bonus action is never booked in the same round. */
+interface BonusBudget {
+  /** A Monk's Martial Arts / Flurry strikes spend the bonus action every round. */
+  everyRound: boolean;
+  /** A concentration spell (Hex, Hunter's Mark) is cast with the bonus action in round 1. */
+  castInRoundOne: boolean;
+}
+
+const castingIs = (spell: KnownSpell, pattern: RegExp) => pattern.test(spell.castingTime ?? "");
+
 /**
- * Spends limited resources round by round, best use first: each round takes
- * the slot whose best use (an action spell that replaces the attacks, or a
- * Divine Smite on top of them) adds the most damage, a Witch Bolt or Insect
- * Plague style concentration spell can be cast once and keep paying in later
- * rounds, and Action Surge adds a second attack action in round 1. A spell
- * is cast at the highest slot that is left (its dice grow by the rules in
- * `spellRules.ts`).
+ * Spends limited resources round by round, best use first, and books each use
+ * against the turn it takes: an action spell (or a Witch Bolt repeat) replaces
+ * the attacks, a bonus-action spell or a 2024 Divine Smite (a bonus-action
+ * spell) adds to them — but only in a round whose bonus action is still free —
+ * and a reaction spell (Hellish Rebuke) comes on top with a slot of its own.
+ * A Witch Bolt or Insect Plague style concentration spell can be cast once and
+ * keep paying in later rounds, and Action Surge adds a second attack action in
+ * round 1. A spell is cast at the highest slot that is left (its dice grow by
+ * the rules in `spellRules.ts`).
  */
-function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean): ExtraSchedule {
+function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): ExtraSchedule {
   const allSlots = slotPool(c, mode).sort((a, b) => b - a);
   // A concentration rider (Hex, Hunter's Mark) costs the smallest slot, unless it is free.
   if (reserveSlot && allSlots.length > 0) allSlots.pop();
-  const spells = dedupe(c.knownSpells).filter((s) => s.level >= 1 && spellDice(s) && (s.name === "Magic Missile" || parseHitOrDc(s.hitOrDc)));
-  const hasSmite = c.knownSpells.some((s) => s.name === "Divine Smite");
+  const ruleset = rulesetOf(c);
+  const damaging = dedupe(c.knownSpells).filter((s) => s.level >= 1 && spellDice(s) && (s.name === "Magic Missile" || parseHitOrDc(s.hitOrDc)));
+  const catalogued = (s: KnownSpell) => findRule(s.name, ruleset, "spell") !== undefined;
+  // Spells with a rule of their own (Hex, the smites…) are riders or "not counted"; the rest are sorted by what they cost.
+  const actionSpells = damaging.filter((s) => !catalogued(s) && !castingIs(s, /bonus|reaction/i) && s.name !== "Divine Smite");
+  const bonusSpells = damaging.filter((s) => !catalogued(s) && castingIs(s, /bonus/i) && s.name !== "Divine Smite");
+  const reactionSpells = damaging.filter((s) => !catalogued(s) && castingIs(s, /reaction/i));
+  const smite = c.knownSpells.find((s) => s.name === "Divine Smite");
+  // 2024: Divine Smite is a bonus-action spell; 2014 (no casting time on the sheet): it is free on a hit.
+  const smiteCostsBonus = smite ? castingIs(smite, /bonus/i) : false;
   const pHitOnce = 1 - (1 - hitChance) ** attacks;
+  const bonusFree = (r: number) => !bonus.everyRound && !(r === 0 && bonus.castInRoundOne);
 
-  /** Greedy plan for the given slots: each round, the best (slot, spell) pair that beats the basic routine. */
+  /** Greedy plan for the given slots: each round, the single best use — an action spell, a Smite or a bonus-action spell. */
   const greedy = (pool: number[], blocked: Set<number>, skip: (s: KnownSpell) => boolean) => {
     const extra: number[] = Array.from({ length: rounds }, () => 0);
     const picks: Pick[] = [];
     const remaining = [...pool];
     for (let r = 0; r < rounds && remaining.length > 0; r++) {
       if (blocked.has(r)) continue;
-      let best = { gain: 0, index: -1, label: "" };
+      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind };
       remaining.forEach((level, index) => {
         let gain = 0;
         let label = "";
-        for (const spell of spells) {
+        let economy: ActionKind = "action";
+        for (const spell of actionSpells) {
           if (spell.level > level || skip(spell)) continue;
           const g = spellExpected(spell, c, ctx, level) - standard;
           if (g > gain) {
             gain = g;
             label = spell.name;
+            economy = "action";
           }
         }
-        if (hasSmite) {
+        if (bonusFree(r)) {
+          for (const spell of bonusSpells) {
+            if (spell.level > level || skip(spell)) continue;
+            const g = spellExpected(spell, c, ctx, level);
+            if (g > gain) {
+              gain = g;
+              label = spell.name;
+              economy = "bonus";
+            }
+          }
+        }
+        if (smite && (!smiteCostsBonus || bonusFree(r))) {
           const g = diceAverage(Math.min(5, 1 + level), 8) * pHitOnce;
           if (g > gain) {
             gain = g;
             label = "Divine Smite";
+            economy = smiteCostsBonus ? "bonus" : "free";
           }
         }
-        if (gain > best.gain + 1e-9) best = { gain, index, label: `${label} (level ${level} slot)` };
+        if (gain > best.gain + 1e-9) best = { gain, index, label: `${label} (level ${level} slot)`, economy };
       });
-      if (best.index < 0) break;
+      // Nothing helps this round (its bonus action is spent, say) — a later round may still use a slot.
+      if (best.index < 0) continue;
       extra[r] = best.gain;
-      picks.push({ round: r, label: best.label, gain: best.gain });
+      picks.push({ round: r, label: best.label, gain: best.gain, economy: best.economy });
       remaining.splice(best.index, 1);
     }
-    return { extra, picks };
+    return { extra, picks, remaining };
   };
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-  let { extra, picks } = greedy(allSlots, new Set(), () => false);
+  let { extra, picks, remaining } = greedy(allSlots, new Set(), () => false);
   let blocked = new Set<number>();
 
   // A concentration spell that keeps dealing damage: cast it once, then collect from it in the following rounds.
-  let bestPlan: { total: number; extra: number[]; picks: Pick[]; blocked: Set<number> } | null = null;
-  for (const spell of spells) {
+  let bestPlan: { total: number; extra: number[]; picks: Pick[]; blocked: Set<number>; remaining: number[] } | null = null;
+  for (const spell of actionSpells) {
     const kind = sustainedSpell(spell.name);
     // Hex / Hunter's Mark already hold the character's concentration.
     if (!kind || concentrating) continue;
@@ -286,11 +330,12 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         const label = `${spell.name} (level ${level} slot)`;
         const detail =
           kind.mode === "zone"
-            ? `Cast in round 1 (replaces the attacks), then deals about ${Math.round(cast * 10) / 10} every round to the enemies in its area while you concentrate`
-            : `Cast in round 1 (replaces the attacks), then each later round your action deals about ${Math.round(repeat * 10) / 10} again with no slot, when that beats the basic attacks`;
-        const planPicks: Pick[] = gains.flatMap((gain, round) => (round === 0 || gain > 0 ? [{ round, label, gain, detail }] : []));
+            ? `Cast in round 1 with the action (replaces the attacks), then deals about ${Math.round(cast * 10) / 10} every round to the enemies in its area while you concentrate — that costs nothing more`
+            : `Cast in round 1 with the action (replaces the attacks), then each later round your action deals about ${Math.round(repeat * 10) / 10} again with no slot, when that beats the basic attacks`;
+        const tick: ActionKind = kind.mode === "zone" ? "free" : "action";
+        const planPicks: Pick[] = gains.flatMap((gain, round) => (round === 0 || gain > 0 ? [{ round, label, gain, economy: round === 0 ? ("action" as ActionKind) : tick, detail }] : []));
         const merged = new Array<number>(rounds).fill(0).map((_, r) => gains[r] + others.extra[r]);
-        bestPlan = { total: sum, extra: merged, picks: [...planPicks, ...others.picks], blocked: planBlocked };
+        bestPlan = { total: sum, extra: merged, picks: [...planPicks, ...others.picks], blocked: planBlocked, remaining: others.remaining };
       }
     }
   }
@@ -298,15 +343,35 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     extra = bestPlan.extra;
     picks = bestPlan.picks;
     blocked = bestPlan.blocked;
+    remaining = bestPlan.remaining;
   }
 
-  // Limited-use damage riders fall in the first rounds in which the character actually attacks.
+  // A reaction spell (Hellish Rebuke) is cast on an enemy's turn: it comes on top, once a round, with a slot of its own.
+  if (reactionSpells.length > 0) {
+    const pool = [...remaining].sort((a, b) => b - a);
+    for (let r = 0; r < rounds && pool.length > 0; r++) {
+      let best = { gain: 0, index: -1, label: "" };
+      pool.forEach((level, index) => {
+        for (const spell of reactionSpells) {
+          if (spell.level > level) continue;
+          const g = spellExpected(spell, c, ctx, level);
+          if (g > best.gain + 1e-9) best = { gain: g, index, label: `${spell.name} (level ${level} slot)` };
+        }
+      });
+      if (best.index < 0) break;
+      extra[r] += best.gain;
+      picks.push({ round: r, label: best.label, gain: best.gain, economy: "reaction" });
+      pool.splice(best.index, 1);
+    }
+  }
+
+  // Limited-use damage riders fall in the first rounds in which the character actually attacks; they ride on a hit, so they are free.
   for (const rider of limited) {
     let left = rider.uses;
     for (let r = 0; r < rounds && left > 0; r++) {
       if (blocked.has(r)) continue;
       extra[r] += rider.gain;
-      picks.push({ round: r, label: rider.label, gain: rider.gain, detail: rider.detail, hint: rider.hint, from: rider.from });
+      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: "free", detail: rider.detail, hint: rider.hint, from: rider.from });
       left -= 1;
     }
   }
@@ -314,17 +379,17 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   if (c.features.some((f) => /^Action Surge/i.test(f.name))) {
     const uses = limitedUses(c, /^Action Surge/i, mode) ?? 1;
     if (uses > 0) {
-      // A second Attack action repeats the attacks, not the once-per-turn riders.
+      // A second Attack action repeats the attacks, not the once-per-turn riders. It costs no action of its own: it *is* an extra one.
       extra[0] += repeatable;
-      picks.push({ round: 0, label: "Action Surge", gain: repeatable });
+      picks.push({ round: 0, label: "Action Surge", gain: repeatable, economy: "action", detail: "A second Attack action in round 1 (Action Surge grants an extra action, so it does not use the turn's own)" });
     }
   }
   return { perRound: extra, picks };
 }
 
 /** Damage in each of the next `FORECAST_ROUNDS` rounds: the standard routine plus that round's best resource spend. */
-function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean): { values: number[]; picks: ExtraSchedule["picks"] } {
-  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, repeatable, hitChance, attacks, limited, reserveSlot, concentrating);
+function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): { values: number[]; picks: ExtraSchedule["picks"] } {
+  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, repeatable, hitChance, attacks, limited, reserveSlot, concentrating, bonus);
   return { values: perRound.map((extra) => standard + extra), picks };
 }
 
@@ -408,6 +473,10 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     }
 
     const breakdown = routine ? routineBreakdown(routine, ctx.armorClass) : null;
+    // How many of the routine's attacks are bonus-action strikes (a Monk's) — they use up the turn's one bonus action every round.
+    const split = attackSplit(c, mode);
+    const bonusStrikes = best?.attack && routine && routine.attacks === split.action + split.bonus ? split.bonus : 0;
+    const dropped: string[] = [];
     // What the riders are forecast from: an attack roll's hit and crit chances, or a saving-throw cantrip's chance to fail.
     const core = routine && breakdown ? { attacks: routine.attacks, hit: breakdown.hitChance, crit: breakdown.critChance } : best && !routine ? { attacks: 1, hit: best.hitChance ?? 0.6, crit: 0 } : null;
     const effectCtx: EffectContext = { ...baseCtx, reckless: reckless && routine?.advantage === "advantage" };
@@ -475,7 +544,13 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           continue;
         }
         if (value <= 0) continue;
-        const source: DamageSource = { label: feature.name, detail, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value };
+        const economy = rule.economy ?? "free";
+        // The bonus action is spent: a second bonus-action use (Hew's attack, casting Hex) would double-book it, so it is not counted.
+        if ((economy === "bonus" || rule.concentration) && bonusStrikes > 0) {
+          dropped.push(`${feature.name} needs a bonus action, and ${best?.label ?? "the weapon"} strikes already use it every round`);
+          continue;
+        }
+        const source: DamageSource = { label: feature.name, economy, detail, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value };
         if (rule.concentration) {
           const free = c.resources.some((r) => r.name.replace(/[’‘]/g, "'").startsWith(feature.name) && (mode === "rested" ? r.max : r.current) > 0);
           if (free || slotsLeft) concentrationRiders.push({ source, free });
@@ -490,16 +565,16 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     if (concentrationRiders.length > 0) {
       concentrationRiders.sort((a, b) => b.source.standard - a.source.standard);
       const { source, free } = concentrationRiders[0];
-      riders.push({ ...source, detail: `${source.detail}; cast as a bonus action in round 1${free ? " (a free cast)" : " with your smallest spell slot"} and kept up by concentration` });
+      riders.push({ ...source, economy: "free", detail: `${source.detail}; cast with the bonus action of round 1${free ? " (a free cast)" : " using your smallest spell slot"}, then kept up by concentration — it costs nothing after that` });
       reserveSlot = !free;
     }
-    if (forgoAdvantage) riders.push({ label: forgoAdvantage.match.feature.name, detail: forgoAdvantage.detail, hint: forgoAdvantage.match.rule.status === "modeled" ? forgoAdvantage.match.rule.hint : undefined, from: forgoAdvantage.match.feature.source, standard: forgoAdvantage.value, perRound: forgoAdvantage.value, opening: forgoAdvantage.value });
+    if (forgoAdvantage) riders.push({ label: forgoAdvantage.match.feature.name, economy: "free", detail: forgoAdvantage.detail, hint: forgoAdvantage.match.rule.status === "modeled" ? forgoAdvantage.match.rule.hint : undefined, from: forgoAdvantage.match.feature.source, standard: forgoAdvantage.value, perRound: forgoAdvantage.value, opening: forgoAdvantage.value });
 
     const ridersTotal = riders.reduce((t, x) => t + x.standard, 0);
     const sneak = breakdown && routine ? sneakExpected(c, best?.attack, breakdown.hitChance, routine.attacks) : 0;
     const standard = attackDamage + sneak + ridersTotal;
 
-    return { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, ridersTotal, standard, advantageFrom };
+    return { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, ridersTotal, standard, advantageFrom, bonusStrikes, dropped };
   };
 
   // Compare the strongest few candidates on their full totals (a cantrip can beat a weapon until the weapon's riders are added), then redo the winner with the DM's overrides.
@@ -508,7 +583,9 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const trial = analyze(candidate, undefined);
     if (trial.standard > chosen.standard + 1e-9) chosen = trial;
   }
-  const { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, standard, advantageFrom } = analyze(chosen.best, setup?.attack);
+  const { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, standard, advantageFrom, bonusStrikes, dropped } = analyze(chosen.best, setup?.attack);
+  for (const note of dropped) gaps.push(`Not counted — ${note}`);
+  const bonusBudget: BonusBudget = { everyRound: bonusStrikes > 0, castInRoundOne: concentrating };
   const routineLabel = best?.label ?? "No attack";
 
   // Features that depend on where the enemies stand are never counted — say so rather than hide it.
@@ -524,9 +601,9 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   const hitChance = core?.hit ?? 0.6;
   const attacks = core?.attacks ?? 1;
 
-  const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating);
+  const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating, bonusBudget);
   let currentSchedule = current.values;
-  const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating).values;
+  const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating, bonusBudget).values;
 
   let opening = currentSchedule[0];
   let perRound = mean(currentSchedule.slice(0, len));
@@ -585,23 +662,39 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   const sources: DamageSource[] = [];
   if (routine && breakdown) {
     const dice = diceAverage(routine.diceCount, routine.dieSides);
+    const perAttack = attackDamage / routine.attacks;
+    const hitText = `${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice`;
+    const advText = routine.advantage === "advantage" && advantageFrom.length > 0 ? `, rolled with advantage (${advantageFrom.join(", ")})` : "";
+    const actionAttacks = routine.attacks - bonusStrikes;
+    // A Monk's strikes come from two different parts of the turn, so they are two rows: the Attack action and the bonus action.
     sources.push({
-      label: `${routineLabel} ×${routine.attacks}`,
-      detail: `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)${routine.advantage === "advantage" && advantageFrom.length > 0 ? `, rolled with advantage (${advantageFrom.join(", ")})` : ""}`,
-      standard: attackDamage,
-      perRound: attackDamage,
-      opening: attackDamage,
+      label: `${routineLabel} ×${actionAttacks}`,
+      economy: "action",
+      detail: `${actionAttacks} ${actionAttacks === 1 ? "attack" : "attacks"} of the Attack action × (${hitText})${advText}`,
+      standard: perAttack * actionAttacks,
+      perRound: perAttack * actionAttacks,
+      opening: perAttack * actionAttacks,
     });
+    if (bonusStrikes > 0) {
+      sources.push({
+        label: `${bonusStrikes > 1 ? "Flurry of Blows" : "Martial Arts"} ×${bonusStrikes}`,
+        economy: "bonus",
+        detail: `${bonusStrikes} ${bonusStrikes === 1 ? "strike" : "strikes"} with the bonus action × (${hitText})${advText}`,
+        standard: perAttack * bonusStrikes,
+        perRound: perAttack * bonusStrikes,
+        opening: perAttack * bonusStrikes,
+      });
+    }
     if (sneak > 1e-9) {
-      sources.push({ label: "Sneak Attack", detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`, standard: sneak, perRound: sneak, opening: sneak });
+      sources.push({ label: "Sneak Attack", economy: "free", detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`, standard: sneak, perRound: sneak, opening: sneak });
     }
     sources.push(...riders);
   } else if (best && core) {
     // A saving-throw cantrip: no attack roll, so the row is the damage times the chance the target fails.
-    sources.push({ label: routineLabel, detail: `Saving-throw cantrip: its damage × ${Math.round(core.hit * 100)}% that the target fails its save`, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
+    sources.push({ label: routineLabel, economy: "action", detail: `Saving-throw cantrip: its damage × ${Math.round(core.hit * 100)}% that the target fails its save`, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
     sources.push(...riders);
   }
-  const byLabel = new Map<string, { rounds: number; total: number; first: number; detail?: string; hint?: string; from?: string }>();
+  const byLabel = new Map<string, { rounds: number; total: number; first: number; economy?: ActionKind; detail?: string; hint?: string; from?: string }>();
   for (const pick of current.picks) {
     if (pick.round >= len && pick.round !== 0) continue;
     const entry = byLabel.get(pick.label) ?? { rounds: 0, total: 0, first: 0 };
@@ -610,16 +703,19 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       entry.total += pick.gain;
     }
     if (pick.round === 0) entry.first += pick.gain;
+    entry.economy ??= pick.economy;
     entry.detail ??= pick.detail;
     entry.hint ??= pick.hint;
     entry.from ??= pick.from;
     byLabel.set(pick.label, entry);
   }
   for (const [label, entry] of byLabel) {
-    const isSurge = label === "Action Surge";
+    const economy = entry.economy ?? "action";
+    const how = economy === "action" ? "Replaces the basic attack" : economy === "bonus" ? "Added with the bonus action, on top of the basic attack" : economy === "reaction" ? "Cast as a reaction on an enemy's turn, on top of everything else" : "Rides on a hit, on top of the basic attack";
     sources.push({
       label,
-      detail: entry.detail ?? (isSurge ? "A second Attack action in round 1" : `Replaces the basic attack in ${entry.rounds} of the ${len} target ${len === 1 ? "round" : "rounds"}; counted as the extra over the basic attack`),
+      economy,
+      detail: entry.detail ?? `${how} in ${entry.rounds} of the ${len} target ${len === 1 ? "round" : "rounds"}; counted as the extra over the basic attack`,
       hint: entry.hint,
       from: entry.from,
       standard: 0,
@@ -631,6 +727,27 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   if (Math.abs(sum("perRound") - perRound) > 0.05 || Math.abs(sum("opening") - opening) > 0.05) {
     sources.push({ label: "Manual correction", detail: "Your figure for this encounter replaces the derived one", standard: 0, perRound: perRound - sum("perRound"), opening: opening - sum("opening") });
   }
+
+  // ---- Turn ledger: what each round spends, so a double-booked bonus action or reaction is visible (and caught by the tests).
+  const ledger: TurnLedger[] = Array.from({ length: Math.min(FORECAST_ROUNDS, Math.max(len, 3)) }, (_, r) => {
+    const action: string[] = [];
+    const bonusUsed: string[] = [];
+    const reaction: string[] = [];
+    const roundPicks = current.picks.filter((p) => p.round === r);
+    const replacing = roundPicks.find((p) => p.economy === "action" && p.label !== "Action Surge");
+    if (replacing) action.push(replacing.label);
+    else if (best) action.push(routine ? `${routineLabel} ×${routine.attacks - bonusStrikes}` : routineLabel);
+    if (roundPicks.some((p) => p.label === "Action Surge")) action.push("Action Surge (an extra action)");
+    // A round whose action went on a spell has no weapon hit to strike with.
+    if (bonusStrikes > 0 && !replacing) bonusUsed.push(`${bonusStrikes > 1 ? "Flurry of Blows" : "Martial Arts"} ×${bonusStrikes}`);
+    if (r === 0 && concentrating) bonusUsed.push(`Cast ${riders.find((x) => x.detail.includes("kept up by concentration"))?.label ?? "a concentration spell"}`);
+    for (const p of roundPicks) {
+      if (p.economy === "bonus") bonusUsed.push(p.label);
+      if (p.economy === "reaction") reaction.push(p.label);
+    }
+    if (riders.some((x) => x.economy === "bonus") && bonusUsed.length === 0) bonusUsed.push(`${riders.find((x) => x.economy === "bonus")!.label} (only on a crit)`);
+    return { action, bonus: bonusUsed, reaction };
+  });
 
   const types = new Set<string>();
   for (const a of c.attacks) if (a.damageType) types.add(a.damageType.toLowerCase());
@@ -649,6 +766,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     maxHitSource: hits[0]?.name ?? "—",
     area: areaSpell ?? null,
     sources,
+    ledger,
     damageTypes: [...types],
     gaps,
   };

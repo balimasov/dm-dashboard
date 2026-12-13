@@ -174,3 +174,88 @@ describe("new effect kinds", () => {
     expect(d.schedule[1]).toBeCloseTo(d.standard, 5);
   });
 });
+
+describe("action economy: what each damage source costs, and no round books two of anything", () => {
+  const names = [
+    "artificer-battle-smith-20", "barbarian-path-of-the-wild-heart-20", "bard-college-of-valor-20", "cleric-life-domain-20", "druid-circle-of-the-moon-20",
+    "fighter-eldritch-knight-20", "monk-warrior-open-hand-20", "paladin-oath-of-vengeance-20", "ranger-beast-master-20", "rogue-arcane-trickster-20",
+    "sorcerer-draconic-sorcery-20", "warlock-fiend-patron-20", "wizard-diviner-20",
+  ];
+
+  test.each(names)("%s: every source is tagged, and each round has at most one action, one bonus action and one reaction", (name) => {
+    const d = characterDamage(load(name), ctx, "rested", 5);
+    for (const s of d.sources) if (s.label !== "Manual correction") expect(s.economy, s.label).toBeDefined();
+    d.ledger!.forEach((turn, r) => {
+      const surge = r === 0 && turn.action.some((a) => a.startsWith("Action Surge"));
+      expect(turn.action.length, `round ${r + 1} actions: ${turn.action.join(" + ")}`).toBeLessThanOrEqual(surge ? 2 : 1);
+      expect(turn.bonus.length, `round ${r + 1} bonus actions: ${turn.bonus.join(" + ")}`).toBeLessThanOrEqual(1);
+      expect(turn.reaction.length, `round ${r + 1} reactions: ${turn.reaction.join(" + ")}`).toBeLessThanOrEqual(1);
+    });
+  });
+
+  test("Paladin 2024: Hunter's Mark and Divine Smite are both bonus actions, so Smite waits until round 2", () => {
+    const d = characterDamage(load("paladin-oath-of-vengeance-20"), ctx, "rested", 5);
+    expect(d.ledger![0].bonus).toEqual(["Cast Hunter's Mark"]);
+    expect(d.ledger![1].bonus[0]).toMatch(/^Divine Smite/);
+    const smite = d.sources.find((s) => s.label.startsWith("Divine Smite"));
+    expect(smite?.economy).toBe("bonus");
+    expect(d.sources.find((s) => s.label === "Radiant Strikes")?.economy).toBe("free");
+    expect(d.sources.find((s) => s.label === "Hunter's Mark")?.economy).toBe("free");
+  });
+
+  test("Monk: the Attack action and the Flurry bonus strikes are separate rows, and a spell cannot also take the bonus action", () => {
+    const d = characterDamage(load("monk-warrior-open-hand-20"), ctx, "rested", 5);
+    const action = d.sources.find((s) => s.economy === "action");
+    const bonus = d.sources.find((s) => s.economy === "bonus");
+    expect(action?.label).toMatch(/×2$/);
+    expect(bonus?.label).toBe("Flurry of Blows ×3");
+    expect(action!.standard + bonus!.standard).toBeCloseTo(d.standard, 5);
+    expect(d.ledger![0].bonus).toEqual(["Flurry of Blows ×3"]);
+  });
+
+  test("a bonus-action rider is dropped, and said so, when the bonus action is already spent", () => {
+    const monk = makeCharacter({
+      ruleset: "2024",
+      className: "Monk",
+      level: 5,
+      features: [makeFeature("Extra Attack"), makeFeature("Hew")],
+      attacks: [makeAttack({ name: "Unarmed Strike", attackBonus: 7, damage: "1d8 +3" })],
+      knownSpells: [makeSpell({ id: "hm", name: "Hunter's Mark", level: 1, effect: "1d6", effectType: "Force", castingTime: "1 bonus action", isConcentration: true })],
+      spellSlots: [{ level: 1, current: 2, max: 2 }],
+    });
+    const d = characterDamage(monk, ctx, "rested", 3);
+    expect(d.sources.some((s) => s.label === "Hew" || s.label === "Hunter's Mark")).toBe(false);
+    expect(d.gaps.join(" ")).toMatch(/Hew needs a bonus action/);
+    expect(d.gaps.join(" ")).toMatch(/Hunter's Mark needs a bonus action/);
+  });
+
+  test("a reaction spell comes on top of everything, in its own slot, once a round", () => {
+    const rebuke = makeSpell({ id: "hr", name: "Hellish Rebuke", level: 1, effect: "2d10", effectType: "Fire", hitOrDc: "DC 15 DEX", castingTime: "1 reaction" });
+    const warlock = makeCharacter({ className: "Warlock", level: 5, attacks: [makeAttack({ attackBonus: 7, damage: "1d8 +4" })], knownSpells: [rebuke], spellSlots: [{ level: 1, current: 2, max: 2 }] });
+    const d = characterDamage(warlock, ctx, "rested", 3);
+    const row = d.sources.find((s) => s.label.startsWith("Hellish Rebuke"));
+    expect(row?.economy).toBe("reaction");
+    expect(d.schedule[0]).toBeGreaterThan(d.standard);
+    expect(d.ledger![0].reaction).toHaveLength(1);
+    expect(d.ledger![0].action[0]).toMatch(/Longsword/);
+  });
+
+  test("a bonus-action damage spell adds to the attacks instead of replacing them", () => {
+    const flameBlade = makeSpell({ id: "fb", name: "Flame Bolt", level: 1, effect: "3d6", effectType: "Fire", hitOrDc: "+7", castingTime: "1 bonus action" });
+    const caster = makeCharacter({ className: "Fighter", level: 5, attacks: [makeAttack({ attackBonus: 7, damage: "1d8 +4" })], knownSpells: [flameBlade], spellSlots: [{ level: 1, current: 1, max: 1 }] });
+    const d = characterDamage(caster, ctx, "rested", 3);
+    const row = d.sources.find((s) => s.label.startsWith("Flame Bolt"));
+    expect(row?.economy).toBe("bonus");
+    expect(d.opening).toBeGreaterThan(d.standard + 5);
+    expect(d.ledger![0].action[0]).toMatch(/Longsword/);
+    expect(d.ledger![0].bonus[0]).toMatch(/^Flame Bolt/);
+  });
+
+  test("a zone spell is cast with the action once; its later ticks are free", () => {
+    const d = characterDamage(load("cleric-life-domain-20"), ctx, "rested", 5);
+    expect(d.sources.find((s) => s.label.startsWith("Insect Plague"))?.economy).toBe("action");
+    expect(d.ledger![0].action).toHaveLength(1);
+    expect(d.ledger![0].action[0]).toMatch(/^Insect Plague/);
+    expect(d.ledger![1].action).toHaveLength(1);
+  });
+});

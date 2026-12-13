@@ -1,6 +1,7 @@
 import { Attack, Character, EncounterResourceMode, Ruleset } from "@/lib/types";
 import { proficiencyBonus } from "@/lib/characterMath";
 import { COMBAT_RULES } from "./combatRuleCatalog";
+import type { ActionKind } from "./damageContext";
 
 export { COMBAT_RULES };
 
@@ -73,6 +74,8 @@ export type CombatRule =
       effect: CombatEffect;
       /** One line for the player: what this adds. */
       hint: string;
+      /** What using it costs; `free` (the default) = it rides on an attack that is made anyway. */
+      economy?: ActionKind;
       /** A spell that needs concentration: only the best of these is counted, and casting it spends a slot unless it is free. */
       concentration?: boolean;
     })

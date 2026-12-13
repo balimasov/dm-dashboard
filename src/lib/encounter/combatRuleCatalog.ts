@@ -45,7 +45,7 @@ export const COMBAT_RULES: CombatRule[] = [
     effect: { kind: "damageOncePerTurn", amount: { flat: "proficiency" }, when: { weapon: "heavy" } },
     hint: "Extra damage equal to your proficiency bonus once per turn with a Heavy weapon.",
   },
-  { match: "Hew", ruleset: "2024", status: "modeled", effect: { kind: "bonusAttackOnCrit", when: { weapon: "melee" } }, hint: "A critical hit gives a bonus-action attack (a kill does too, but kills are not forecast)." },
+  { match: "Hew", ruleset: "2024", status: "modeled", effect: { kind: "bonusAttackOnCrit", when: { weapon: "melee" } }, economy: "bonus", hint: "A critical hit gives a bonus-action attack (a kill does too, but kills are not forecast)." },
   { match: "Savage Attacker", ruleset: "any", status: "modeled", effect: { kind: "rerollWeaponDice" }, hint: "Once per turn roll a weapon's damage dice twice and keep the better roll." },
   { match: "Great Weapon Fighting", ruleset: "2024", status: "modeled", effect: { kind: "weaponDieFloor", min: 3, when: { weapon: "two-handed" } }, hint: "A 1 or 2 on a damage die of a two-handed or Heavy melee weapon counts as a 3." },
   { match: "Great Weapon Fighting", ruleset: "2014", status: "modeled", effect: { kind: "weaponDieRerollLow", upTo: 2, when: { weapon: "two-handed" } }, hint: "Reroll a 1 or 2 on a damage die of a two-handed or Heavy melee weapon." },

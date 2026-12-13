@@ -63,7 +63,7 @@ export function AllyEditPanel({
         )}
       </div>
       <Gaps gaps={row.gaps} />
-      <DamageSources sources={row.sources} />
+      <DamageSources sources={row.sources} ledger={row.ledger} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack: AttackRoutineOverride | undefined) => onChange({ attack })} />
     </div>
   );

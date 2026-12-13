@@ -24,6 +24,16 @@ export const NEUTRAL_CONTEXT: DamageContext = {
 /** How many rounds ahead the forecast looks. */
 export const FORECAST_ROUNDS = 10;
 
+/** What a source of damage uses up in a turn — see `DamageSource.economy`. */
+export type ActionKind = "action" | "bonus" | "reaction" | "free" | "legendary";
+
+/** What one round of a character spends, by name — so a DM can see at a glance that no round books two bonus actions. */
+export interface TurnLedger {
+  action: string[];
+  bonus: string[];
+  reaction: string[];
+}
+
 /**
  * One line of the "where do the numbers come from" table: a source of damage
  * and what it adds to each of the three headline figures. The rows of a
@@ -31,6 +41,12 @@ export const FORECAST_ROUNDS = 10;
  */
 export interface DamageSource {
   label: string;
+  /**
+   * What the damage costs the character in a turn: the `action` (a weapon attack, a spell cast), the `bonus` action, the `reaction`,
+   * or nothing (`free` — it rides on an attack that is made anyway: Frenzy, Sneak Attack, Hunter's Mark's die). `legendary` is a
+   * creature's legendary actions. Absent on pure adjustments (a manual correction, a damage multiplier).
+   */
+  economy?: ActionKind;
   /** One plain sentence on how the figure was reached. */
   detail: string;
   /** For a source that comes from a feature of the catalog: what the feature does, in the player's words. */
@@ -70,6 +86,8 @@ export interface CombatantDamage {
   damageTypes: string[];
   /** Where the three figures above come from, row by row (they sum to `standard`, `perRound` and `opening`). */
   sources: DamageSource[];
+  /** What each of the next rounds spends: the action, the bonus action and the reaction (characters only). */
+  ledger?: TurnLedger[];
   /** Things the data could not express, shown as "partial data" so a DM knows to correct the figure by hand. */
   gaps: string[];
 }
