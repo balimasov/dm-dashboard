@@ -19,6 +19,8 @@ export interface OptionCost {
   legendaryCost?: number;
   /** Chance per round that a recharging ability is available; `1` = unlimited, `0` = once per fight. */
   availability: number;
+  /** Uses in the whole fight of an "N/day" action (its `availability` is then 0: it does not come back by itself). */
+  usesPerFight?: number;
   /** A spell that needs a slot of at least this level (0 = no slot). */
   slotLevel: number;
   /** Holds the caster's concentration. */
@@ -173,9 +175,9 @@ export function attackDamageOf(attack: CreatureAttack): { diceCount: number; die
 }
 
 /** What a stat-block action costs, from its group and its recharge text. */
-export function traitCost(trait: CreatureTrait, rechargeChance: number | null, legendaryCost: number): OptionCost {
+export function traitCost(trait: CreatureTrait, rechargeChance: number | null, legendaryCost: number, usesPerFight?: number): OptionCost {
   const kind: ActionKind = trait.group === "bonusAction" ? "bonus" : trait.group === "reaction" ? "reaction" : trait.group === "legendary" ? "legendary" : "action";
-  return { kind, legendaryCost: kind === "legendary" ? legendaryCost : undefined, availability: trait.recharge ? (rechargeChance ?? 0) : 1, slotLevel: 0 };
+  return { kind, legendaryCost: kind === "legendary" ? legendaryCost : undefined, availability: trait.recharge ? (rechargeChance ?? 0) : 1, usesPerFight, slotLevel: 0 };
 }
 
 export { UNLIMITED };

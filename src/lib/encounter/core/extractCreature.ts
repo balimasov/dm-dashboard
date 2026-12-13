@@ -77,6 +77,17 @@ export function rechargeChance(recharge: string): number | null {
 }
 
 
+/**
+ * "3/Day", "1/Day (each)", "2 times per day" → 3, 1, 2; "Recharge after a Short or Long Rest" → 1; null for anything else (a dice recharge
+ * or no limit at all). An "N per day" action is used at most N times in a fight.
+ */
+export function usesPerFight(recharge: string): number | null {
+  const perDay = recharge.match(/(\d+)\s*(?:\/|times?\s*(?:per|a|each)\s*)\s*(?:day|rest|день)/i);
+  if (perDay) return Math.max(1, Number(perDay[1]));
+  if (/once\s*(?:per|a|each)\s*(?:day|rest)|recharge after (?:a )?(?:short|long)/i.test(recharge)) return 1;
+  return null;
+}
+
 /** What a legendary action costs ("Costs 2 Actions"), 1 when the text says nothing. */
 export function legendaryCost(trait: CreatureTrait): number {
   const match = `${trait.name} ${trait.description ?? ""}`.match(/costs?\s+(\d+)\s+actions?|коштує\s+(\d+)/i);
@@ -137,7 +148,7 @@ export function traitSaveOption(trait: CreatureTrait): CombatOption | null {
     id: `trait:${trait.name}`,
     label: trait.name,
     ref: { kind: "trait", name: trait.name },
-    cost: traitCost(trait, recharge, legendaryCost(trait)),
+    cost: traitCost(trait, recharge, legendaryCost(trait), trait.recharge ? (usesPerFight(trait.recharge) ?? undefined) : undefined),
     roll: { kind: "save", ability, dc: trait.save.dc, half, area: Boolean(trait.aoe) },
     damage: { diceCount: parsed.diceCount, dieSides: parsed.dieSides, modifier: parsed.modifier },
     times: 1,

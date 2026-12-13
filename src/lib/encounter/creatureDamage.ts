@@ -2,7 +2,7 @@ import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, Creatur
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
 import { CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { emptyTurn } from "./core/economy";
-import { lairPick, lairValue } from "./core/plan";
+import { lairPick, lairValue, limitedValue } from "./core/plan";
 import { diceAverage } from "./dice";
 import { attackDamageOf, optionCalc, optionDamage, optionPerHit, saveSuccess } from "./core/options";
 import { bestLegendary, legendaryBudget, legendaryCost, multiattackCount, multiattackPlan, traitSaveOption } from "./core/extractCreature";
@@ -29,6 +29,8 @@ interface SaveDamage {
   /** Chance per round that the ability is available (recharge), 1 for an unlimited one, 0 for once-per-fight. */
   perRoundChance: number;
   unlimited: boolean;
+  /** Uses in the whole fight of an "N/day" action; undefined for an unlimited or recharging one. */
+  perFight?: number;
   area: boolean;
   types: string[];
   /** One plain sentence on how `perTarget` was reached. */
@@ -51,6 +53,7 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
     total: optionDamage(option, ctx),
     perRoundChance: option.cost.availability,
     unlimited: option.cost.availability === 1 && !trait.recharge,
+    perFight: option.cost.usesPerFight,
     area: roll.area,
     types: option.types,
     calc: optionCalc(option, ctx),
@@ -61,6 +64,8 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
 export interface CreatureDamageOptions {
   /** A manual correction of the main attack routine. */
   attack?: AttackRoutineOverride;
+  /** How many rounds the figures average over (the encounter's target length). */
+  rounds?: number;
   /** The fight is in the creature's lair: it takes a lair action each round. */
   inLair?: boolean;
   /** Multiplies every figure (an enemy's "damage ×" tweak); 1 when absent. */
@@ -169,16 +174,15 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
         .filter((o) => o.damage > 0)
     : [];
   const lairValues = lairOptions.map((o) => o.damage);
-  const lairFirst = lairValue(lairValues, 0);
-  const lairSteady = (lairValue(lairValues, 1) + lairValue(lairValues, 2)) / 2;
-  let perRound = standard + legendary + lairSteady;
-  let opening = standard + legendary + lairFirst;
-  if (limitedSave) {
-    const gain = Math.max(0, limitedSave.total - standardBase);
-    opening = standard + gain + legendary + lairFirst;
-    perRound += limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0;
-  }
-
+  // A recharging or "N per day" action replaces the basic attack when it is available — see `limitedValue`.
+  const limitedGain = limitedSave ? Math.max(0, limitedSave.total - standardBase) : 0;
+  const limitedAt = (r: number) => (limitedSave ? limitedValue({ chance: limitedSave.perRoundChance, uses: limitedSave.perFight }, limitedGain, r) : 0);
+  // Round by round: the steady figure, plus that round's lair action and limited action. The figures average the target rounds.
+  const len = Math.max(1, Math.round(options.rounds ?? 4));
+  const roundValue = (r: number) => standard + legendary + lairValue(lairValues, r) + limitedAt(r);
+  const meanOver = (f: (r: number) => number) => Array.from({ length: len }, (_, r) => f(r)).reduce((a, b) => a + b, 0) / len;
+  const perRound = meanOver(roundValue);
+  const opening = roundValue(0);
   const spellNames = (creature.spellcasting?.spellGroups ?? []).flatMap((g) => g.spells);
   if (spellNames.length > 0) {
     gaps.push(`Spells (${spellNames.slice(0, 3).join(", ")}${spellNames.length > 3 ? "…" : ""}) are listed without damage data and are not counted — set a figure by hand if it casts them`);
@@ -197,8 +201,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
 
   const sustainedFull = perRound * multiplier;
   const openingFull = opening * multiplier;
-  // A creature has no tracked resources: round 1 is the opening figure, every later round the steady one.
-  const schedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => (r === 0 ? openingFull : sustainedFull));
+  // A creature tracks no resources, so the forecast is the same however many it has used: each round is worth what its own actions add.
+  const schedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => roundValue(r) * multiplier);
 
   // ---- Where the numbers come from, row by row; they add up to standard / perRound / opening before the multiplier.
   const sources: DamageSource[] = [];
@@ -235,12 +239,12 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
         label: limitedSave.name,
         ref: { kind: "trait", name: limitedSave.name },
         economy: "action",
-        calc: { ...limitedSave.calc, times: `round 1, then ${Math.round(limitedSave.perRoundChance * 100)}% of the later rounds (recharge) — ${limitedSave.calc.times}` },
+        calc: { ...limitedSave.calc, times: limitedSave.perFight !== undefined ? `${limitedSave.perFight} per day: in the first ${Math.min(limitedSave.perFight, len)} ${Math.min(limitedSave.perFight, len) === 1 ? "round" : "rounds"} — ${limitedSave.calc.times}` : `round 1, then ${Math.round(limitedSave.perRoundChance * 100)}% of the later rounds (recharge) — ${limitedSave.calc.times}` },
         note: "Replaces the basic attack, so the row shows only the gain over it.",
-        detail: `${limitedSave.detail}; replaces the basic attack — round 1 uses it, later rounds ${Math.round(limitedSave.perRoundChance * 100)}% of the time`,
+        detail: `${limitedSave.detail}; replaces the basic attack — ${limitedSave.perFight !== undefined ? `${limitedSave.perFight} per day, used in the first rounds` : `round 1 uses it, later rounds ${Math.round(limitedSave.perRoundChance * 100)}% of the time`}`,
         standard: 0,
-        perRound: limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0,
-        opening: gain,
+        perRound: meanOver(limitedAt),
+        opening: limitedAt(0),
       });
     }
   }
@@ -257,8 +261,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
       calc: { damage: lairOptions.map((o) => `${o.name} ${Math.round(o.damage * 10) / 10}`).join(" / "), times: "one a round, on initiative count 20; never the same one two rounds in a row" },
       detail: `One lair action each round on initiative count 20: ${lairOptions.map((o) => o.name).join(", ")}`,
       standard: 0,
-      perRound: lairSteady,
-      opening: lairFirst,
+      perRound: meanOver((r) => lairValue(lairValues, r)),
+      opening: lairValue(lairValues, 0),
     });
   }
   for (const reaction of reactionAttacks) {
@@ -269,8 +273,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const legendaryCostOf = (name: string) => legendaryOptions.find((o) => o.name === name)?.cost ?? 1;
   const ledger: TurnLedger[] = Array.from({ length: 3 }, (_, r): TurnLedger => {
     const turn = emptyTurn();
-    const surge = r === 0 && limitedSave && limitedSave.total - standardBase > 0;
-    const action = surge ? limitedSave!.name : useSave && unlimitedSave ? unlimitedSave.name : routineLabel;
+    const usesLimited = Boolean(limitedSave) && limitedGain > 0 && (limitedSave!.perFight !== undefined ? r < limitedSave!.perFight : r === 0);
+    const action = usesLimited ? limitedSave!.name : useSave && unlimitedSave ? unlimitedSave.name : routineLabel;
     if (action !== "No attack") turn.action.push(action);
     if (bonusDamage > 0) turn.bonus.push(bonusName ?? "Bonus action");
     if (reactionAttacks[0]) turn.reaction.push(`${reactionAttacks[0].name} (not counted)`);

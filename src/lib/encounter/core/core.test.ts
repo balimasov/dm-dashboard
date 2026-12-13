@@ -204,3 +204,54 @@ describe("lair actions: one a round, never the same one twice in a row", () => {
     expect(ledgerViolations([{ ...emptyTurn(), lair: ["Tremor"] }], creatureEconomy(0, false))).toHaveLength(1);
   });
 });
+
+describe("N per day and recharge: how often a limited action is available", () => {
+  const claw = makeTrait({ name: "Claw", attack: { attackType: "melee", attackBonus: 7, damage: [{ dice: "1d6 +2", damageType: "slashing" }] } });
+  const blast = (recharge: string) => makeTrait({ name: "Soul Blast", recharge, description: "Each creature in the sphere must make a DC 15 Constitution saving throw, taking 36 (8d8) necrotic damage on a failed save, or half as much damage on a successful one.", save: { ability: "con", dc: 15 }, aoe: { shape: "sphere", size: 20 } });
+
+  test("the text is read once into a typed limit", async () => {
+    const { usesPerFight } = await import("./extractCreature");
+    expect(usesPerFight("3/Day")).toBe(3);
+    expect(usesPerFight("1/Day (each)")).toBe(1);
+    expect(usesPerFight("2 times per day")).toBe(2);
+    expect(usesPerFight("Recharge after a Short or Long Rest")).toBe(1);
+    expect(usesPerFight("Recharge 5-6")).toBeNull();
+  });
+
+  test("3 per day: the action is used in the first three rounds of a four-round fight, then it is gone", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw, blast("3/Day")] }), ctx, { rounds: 4 });
+    const base = creatureDamage(makeCreature({ traits: [claw] }), ctx, { rounds: 4 });
+    const gain = d.schedule[0] - base.schedule[0];
+    expect(gain).toBeGreaterThan(5);
+    expect(d.schedule[1] - base.schedule[1]).toBeCloseTo(gain, 5);
+    expect(d.schedule[2] - base.schedule[2]).toBeCloseTo(gain, 5);
+    expect(d.schedule[3]).toBeCloseTo(base.schedule[3], 5);
+    expect(d.perRound).toBeCloseTo(base.perRound + (gain * 3) / 4, 5);
+    expect(d.ledger!.map((t) => t.action[0])).toEqual(["Soul Blast", "Soul Blast", "Soul Blast"]);
+  });
+
+  test("a single use per day is round 1 only, however long the fight", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw, blast("1/Day")] }), ctx, { rounds: 6 });
+    const base = creatureDamage(makeCreature({ traits: [claw] }), ctx, { rounds: 6 });
+    expect(d.schedule[0]).toBeGreaterThan(base.schedule[0]);
+    expect(d.schedule[1]).toBeCloseTo(base.schedule[1], 5);
+    expect(d.perRound).toBeCloseTo(base.perRound + (d.schedule[0] - base.schedule[0]) / 6, 5);
+  });
+
+  test("a recharge is round 1, then a chance each round (2 in 6 for 5-6)", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw, blast("Recharge 5-6")] }), ctx, { rounds: 4 });
+    const base = creatureDamage(makeCreature({ traits: [claw] }), ctx, { rounds: 4 });
+    const gain = d.schedule[0] - base.schedule[0];
+    expect(d.schedule[1] - base.schedule[1]).toBeCloseTo(gain / 3, 5);
+    expect(d.perRound).toBeCloseTo(base.perRound + (gain * (1 + 3 / 3)) / 4, 5);
+  });
+
+  test("the rows still add up to the figures", () => {
+    for (const recharge of ["3/Day", "Recharge 5-6"]) {
+      const d = creatureDamage(makeCreature({ traits: [claw, blast(recharge)] }), ctx, { rounds: 4, damageMultiplier: 1.5 });
+      const sum = (f: "standard" | "perRound" | "opening") => d.sources.reduce((t, s) => t + s[f], 0);
+      expect(sum("perRound")).toBeCloseTo(d.perRound, 4);
+      expect(sum("opening")).toBeCloseTo(d.opening, 4);
+    }
+  });
+});
