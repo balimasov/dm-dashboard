@@ -134,29 +134,9 @@ export function timesChips(t: DamageTerms["times"]): string[] {
 // Terms of an option (see `core/options.ts`)
 
 // ---------------------------------------------------------------------------
-// Explanations: the plain words behind a figure, built from the same terms the row shows
+// Explanations: the working behind a figure, in the same words as the row's own Chance / Damage / Times lines
 
-const pctText = (p: number) => `${Math.round(p)}%`;
-
-/** One sentence on how a step's percentage comes about. */
-export function chanceExplain(step: ChanceStep): string {
-  switch (step.kind) {
-    case "attack": {
-      const need = Math.min(20, Math.max(2, step.ac - step.bonus));
-      const base = Math.min(95, Math.max(5, (21 - need) * 5));
-      const adv = step.adv === "advantage" ? ` With advantage (two d20, the higher counts) that rises to ${pctText(step.pct)}.` : step.adv === "disadvantage" ? ` With disadvantage (two d20, the lower counts) it drops to ${pctText(step.pct)}.` : "";
-      return `d20 + ${step.bonus} against the average AC ${step.ac} of the other side: it needs a ${need}+ on the die, ${pctText(base)} of the time. A natural 20 always hits, a natural 1 always misses.${adv}${step.crit > 0 ? ` Chance of a critical hit: ${pctText(step.crit)}.` : ""}`;
-    }
-    case "save":
-      return `The target rolls d20 + ${step.bonus} (the average ${step.ability} save of the other side) against DC ${step.dc}, and fails ${pctText(step.pct)} of the time.`;
-    case "trigger":
-      return `Needs ${step.need === "crit" ? "a critical hit" : "a hit"} on at least one of ${step.of} ${step.of === 1 ? "attack" : "attacks"}: 1 − (1 − chance of one)^${step.of} = ${pctText(step.pct)}.`;
-    case "inherit":
-      return `Rides on the ${step.from}: it lands whenever that does (${pctText(step.pct)}).`;
-    case "recharge":
-      return `A recharge ability: used in round 1, then in ${pctText(step.pct)} of the later rounds.`;
-  }
-}
+const avg = (n: number) => `${r1(n)}`;
 
 /** The "To hit" figure of a row: the whole chain multiplied (a recharge is availability, not a roll), or `null` when nothing is rolled. */
 export function toHitPercent(chain: ChanceStep[]): number | null {
@@ -164,24 +144,37 @@ export function toHitPercent(chain: ChanceStep[]): number | null {
   return rolled.length === 0 ? null : Math.round(chanceProduct(rolled) * 100);
 }
 
-/** The explanation shown on hover: a title, one summary sentence and a few lines of working. */
+/** What a hint shows: a title and the lines of working. No prose on top — the figure explains itself through its parts. */
 export interface Explanation {
   title: string;
-  summary: string;
   lines: string[];
 }
 
+/** The steps exactly as the row's Chance line writes them, and the product when there is more than one. */
 export function toHitExplain(terms: DamageTerms): Explanation {
+  const lines = chanceLines(terms.chance).map((l) => `${l.pct}% ${l.text}`);
   const rolled = terms.chance.filter((s) => s.kind !== "recharge");
-  const lines = terms.chance.map((s) => `${s.kind === "attack" || s.kind === "save" || s.kind === "trigger" || s.kind === "inherit" || s.kind === "recharge" ? `${s.pct}% ` : ""}${chanceExplain(s)}`);
-  if (rolled.length > 1) lines.push(`Together: ${rolled.map((s) => `${s.pct}%`).join(" × ")} = ${toHitPercent(terms.chance)}%`);
-  return { title: "To hit", summary: "The chance that this source deals damage at all when it is used.", lines };
+  if (rolled.length > 1) lines.push(`${rolled.map((s) => `${s.pct}%`).join(" × ")} = ${toHitPercent(terms.chance)}%`);
+  return { title: "To hit", lines };
 }
 
-const avg = (n: number) => `${r1(n)}`;
+/** Expected damage of one use, from the terms alone — the same parts the row lists (chance × damage × times, crit and targets included). */
+function expectedOf(terms: DamageTerms): number {
+  const { damage, times: t } = terms;
+  if (damage.kind === "none") return 0;
+  if (damage.kind === "parts") return damage.parts.reduce((sum, p) => sum + p.average, 0);
+  const attack = terms.chance.find((s): s is Extract<ChanceStep, { kind: "attack" }> => s.kind === "attack");
+  const save = terms.chance.find((s): s is Extract<ChanceStep, { kind: "save" }> => s.kind === "save");
+  const others = chanceProduct(terms.chance.filter((s) => s.kind !== "attack" && s.kind !== "save"));
+  let one = damage.average;
+  if (attack) one = (attack.pct / 100) * damage.average + (attack.crit / 100) * (damage.critExtra ?? 0);
+  else if (save) one = (save.pct / 100) * damage.average + (damage.onSave === "half" ? ((100 - save.pct) / 100) * (damage.average / 2) : 0);
+  const adjust = (damage.adjust ?? []).reduce((sum, a) => sum + a.value, 0);
+  return others * one * t.count * (t.targets ?? 1) + adjust;
+}
 
-/** The working of the basic figure, as one line: chance × damage × times — the same parts the row lists under its name. */
-function basicWorking(terms: DamageTerms): string[] {
+/** The working of one use, as lines: chance × damage × times — the same parts the row lists under its name. */
+function workingOf(terms: DamageTerms): string[] {
   const { damage, times: t } = terms;
   if (damage.kind === "none") return [damage.reason];
   if (damage.kind === "parts") return damage.parts.map((p) => `${p.label}: ${avg(p.average)}`);
@@ -190,7 +183,7 @@ function basicWorking(terms: DamageTerms): string[] {
   const others = terms.chance.filter((s) => s.kind !== "attack" && s.kind !== "recharge" && s !== save);
   const before = others.length > 0 ? `${others.map((s) => `${s.pct}%`).join(" × ")} × ` : "";
   let one: string;
-  if (attack) one = `${before}(${attack.pct}% to hit × ${avg(damage.average)}${attack.crit > 0 && damage.critExtra ? ` + ${attack.crit}% crit × ${avg(damage.critExtra)} extra dice` : ""})`;
+  if (attack) one = `${before}(${attack.pct}% to hit × ${avg(damage.average)}${attack.crit > 0 && damage.critExtra ? ` + ${attack.crit}% crit × ${avg(damage.critExtra)}` : ""})`;
   else if (save) one = `${before}(${save.pct}% fail × ${avg(damage.average)}${damage.onSave === "half" ? ` + ${100 - save.pct}% success × ${avg(damage.average / 2)}` : ""})`;
   else one = `${before}${avg(damage.average)}`;
   const count = t.count > 1 ? `${t.count} × ` : "";
@@ -199,25 +192,31 @@ function basicWorking(terms: DamageTerms): string[] {
   return [`${count}${one}${targets}${adjust}`];
 }
 
-/** Why a row shows the number it shows in the basic, average-round or burst column. */
+/** Why a row shows the number it shows in the basic, average-round or burst column — always as a sum, built from the row's own terms. */
 export function figureExplain(source: DamageSource, figure: "standard" | "perRound" | "opening"): Explanation {
   const value = source[figure];
+  const title = figure === "standard" ? "Dmg · basic" : figure === "perRound" ? "Dmg · avg round" : "Dmg · burst";
+  const terms = source.terms;
+  const working = terms ? workingOf(terms) : [];
+  const last = (line: string) => (working.length === 1 ? `${working[0]} ${line}` : line);
   if (figure === "standard") {
-    if (value === 0) return { title: "Dmg · basic", summary: "Not part of the basic turn: it is paid for with a limited resource or a recharge, so it shows in the average-round and burst figures instead.", lines: [] };
-    const working = source.terms ? basicWorking(source.terms) : [];
-    return { title: "Dmg · basic", summary: "What this source adds to one ordinary turn, without spells or limited resources.", lines: working.map((l, i) => (i === working.length - 1 && working.length === 1 ? `${l} ≈ ${avg(value)}` : l)) };
+    if (value === 0) return { title, lines: ["Not in the basic turn: it costs a limited resource or a recharge"] };
+    return { title, lines: working.length === 1 ? [`${working[0]} ≈ ${avg(value)}`] : [...working, `≈ ${avg(value)}`] };
   }
+  if (value === 0) return { title, lines: [figure === "perRound" ? "Not used in the rounds the forecast covers" : "Not used in round 1"] };
+  const rounds = terms?.times.rounds;
   if (figure === "perRound") {
-    const rounds = source.terms?.times.rounds;
-    if (value === 0) return { title: "Dmg · avg round", summary: "Not used in the rounds the forecast covers.", lines: [] };
-    if (rounds && rounds.used > 0) {
+    if (rounds && rounds.used > 0 && terms) {
       const gain = (value * rounds.of) / rounds.used;
-      return { title: "Dmg · avg round", summary: "Averaged over the target rounds. A source paid for with a limited resource is used in some of them only.", lines: [`Used in ${rounds.used} of the ${rounds.of} rounds, adding about ${avg(gain)} each time`, `${avg(gain)} × ${rounds.used} ÷ ${rounds.of} ≈ ${avg(value)}`] };
+      const perUse = expectedOf(terms);
+      const lines = [...working, `one use ≈ ${avg(perUse)}`];
+      if (source.economy === "action" && perUse > gain + 0.05) lines.push(`minus the attack it replaces ≈ ${avg(perUse - gain)} → +${avg(gain)}`);
+      lines.push(`+${avg(gain)} × ${rounds.used} of ${rounds.of} rounds ÷ ${rounds.of} ≈ ${avg(value)}`);
+      return { title, lines };
     }
-    if (Math.abs(value - source.standard) < 0.05) return { title: "Dmg · avg round", summary: "It happens every round, so the average round equals the basic figure.", lines: [] };
-    return { title: "Dmg · avg round", summary: "Averaged over the target rounds, limited resources spent best-first.", lines: [`≈ ${avg(value)} per round`] };
+    if (Math.abs(value - source.standard) < 0.05) return { title, lines: [...working, `every round ≈ ${avg(value)}`] };
+    return { title, lines: [...working, ...(terms ? [`one use ≈ ${avg(expectedOf(terms))}`] : []), `limited uses spread over the rounds it is used in ≈ ${avg(value)}`] };
   }
-  if (value === 0) return { title: "Dmg · burst", summary: "Not used in round 1.", lines: [] };
-  if (Math.abs(value - source.standard) < 0.05) return { title: "Dmg · burst", summary: "Round 1 with the chosen resources available: nothing extra is spent here, so it equals the basic figure.", lines: [] };
-  return { title: "Dmg · burst", summary: "Round 1 with the chosen resources available: this source is spent in the first round.", lines: [`Adds ≈ ${avg(value)} in round 1`] };
+  if (Math.abs(value - source.standard) < 0.05) return { title, lines: [last(`in round 1 ≈ ${avg(value)}`)] };
+  return { title, lines: [...working, `used in round 1 → +${avg(value)}`] };
 }

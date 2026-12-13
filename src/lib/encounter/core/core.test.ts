@@ -276,17 +276,20 @@ describe("explanations behind the damage figures", () => {
     const row = characterDamage(c, dc, "rested", 4).sources[0];
     expect(toHitPercent(row.terms!.chance)).toBe(Math.round(row.terms!.chance[0].pct));
     const toHit = toHitExplain(row.terms!);
-    expect(toHit.lines.join(" ")).toMatch(/d20 \+ 6 against the average AC 14/);
+    expect(toHit.lines).toEqual([`${row.terms!.chance[0].pct}% attack +6 vs AC 14 (avg)${(row.terms!.chance[0] as { crit: number }).crit ? `, crit ${(row.terms!.chance[0] as { crit: number }).crit}%` : ""}`]);
     const basic = figureExplain(row, "standard");
     expect(basic.lines.join(" ")).toMatch(/2 × \(\d+% to hit × 7\.5/);
+    expect(figureExplain(row, "perRound").lines.join(" ")).toMatch(/every round/);
     // Burst equals basic for a plain attack — the hint says so rather than inventing a spend.
-    expect(figureExplain(row, "opening").summary).toMatch(/equals the basic figure/);
+    expect(figureExplain(row, "opening").lines.join(" ")).toMatch(/in round 1 ≈/);
   });
   test("a resource row has no basic figure and says why; its average round is the gain times the rounds it is used in", () => {
     const c = makeCharacter({ className: "Wizard", level: 5, stats: { str: 8, dex: 14, con: 12, int: 18, wis: 10, cha: 10 }, attacks: [makeAttack({ name: "Dagger", attackBonus: 4, damage: "1d4 +2" })], inventory: [{ id: "a", name: "Acid (vial)", quantity: 3, type: "Gear" } as never] });
     const d = characterDamage(c, dc, "rested", 6);
     const row = d.sources.find((s) => s.label === "Acid (vial)")!;
-    expect(figureExplain(row, "standard").summary).toMatch(/limited resource/);
+    expect(figureExplain(row, "standard").lines.join(" ")).toMatch(/limited resource/);
+    // Its average round is a sum too: the gain times the rounds it is used in.
+    expect(figureExplain(row, "perRound").lines.join(" ")).toMatch(/one use ≈ [\d.]+/);
     expect(row.standard).toBe(0);
   });
 });

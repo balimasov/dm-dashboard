@@ -1,6 +1,6 @@
 import { Character, Creature, RARITY_COLOR } from "@/lib/types";
 import { ActionKind, DamageSource, DamageTerms } from "@/lib/encounter/damageContext";
-import { chanceLines, chanceProduct, damageChips, damageText, figureExplain, timesChips, timesText, toHitExplain, toHitPercent } from "@/lib/encounter/core/terms";
+import { figureExplain, timesChips, timesText, toHitExplain, toHitPercent } from "@/lib/encounter/core/terms";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { AttackHintPanel } from "@/components/ui/AttackDisplay";
 import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
@@ -74,9 +74,9 @@ function hasSheetHint(source: DamageSource, character?: Character, creature?: Cr
 }
 
 /** A number with the working behind it on hover — the same words as under the source's name, turned into a sum. */
-function Figure({ value, explanation }: { value: React.ReactNode; explanation: { title: string; summary: string; lines: string[] } }) {
+function Figure({ value, explanation }: { value: React.ReactNode; explanation: { title: string; lines: string[] } }) {
   return (
-    <InfoTooltip panel={<HintPanel title={explanation.title} description={explanation.summary} rows={explanation.lines} rowKey={(line) => line} renderRow={(line) => line} />}>
+    <InfoTooltip panel={<HintPanel title={explanation.title} rows={explanation.lines} rowKey={(line) => line} renderRow={(line) => line} />}>
       {value}
     </InfoTooltip>
   );
@@ -87,58 +87,16 @@ function Extra({ label, crit }: { label: string; crit?: boolean }) {
   return <MetaBadge uppercase={false} label={label} colorClassName={`${crit ? CHIP_TONE_CLASSES.pink : CHIP_TONE_CLASSES.neutral} border-dashed`} />;
 }
 
-/** How the number is reached, always the same three parts in the same order — chance, damage, times — written by one grammar (`core/terms.ts`). */
+/** How often it happens, as a quiet line under the name (same look as the one-line hint). Chance and damage live in the hints of the figures. */
 function CalcLines({ terms }: { terms: DamageTerms }) {
-  const chance = chanceLines(terms.chance);
-  const total = chanceProduct(terms.chance);
   const timesExtras = timesChips(terms.times);
   return (
-    <dl className="mt-0.5 space-y-0.5 text-xs">
-      <div className="flex gap-2">
-        <dt className="w-14 shrink-0 text-slate-500">Chance</dt>
-        <dd className="min-w-0 text-slate-300">
-          {chance.length === 0 ? (
-            <>
-              <b className="font-semibold text-slate-100">100%</b> automatic
-            </>
-          ) : (
-            <>
-              {chance.map((line, i) => (
-                <span key={i}>
-                  {i > 0 && <span className="px-1 text-slate-500">→</span>}
-                  <b className="font-semibold text-slate-100">{line.pct}%</b> {line.text}
-                </span>
-              ))}
-              {chance.length > 1 && (
-                <>
-                  <span className="px-1 text-slate-500">=</span>
-                  <b className="font-semibold text-slate-100">{Math.round(total * 100)}%</b>
-                </>
-              )}
-            </>
-          )}
-        </dd>
-      </div>
-      <div className="flex gap-2">
-        <dt className="w-14 shrink-0 text-slate-500">Damage</dt>
-        <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-slate-300">
-          <b className="font-semibold text-slate-100">{damageText(terms.damage)}</b>
-          {terms.damage.kind === "dice" && terms.damage.type && <span className="text-slate-400">{terms.damage.type}</span>}
-          {damageChips(terms.damage).map((chip) => (
-            <Extra key={chip.label} label={chip.label} crit={chip.tone === "crit"} />
-          ))}
-        </dd>
-      </div>
-      <div className="flex gap-2">
-        <dt className="w-14 shrink-0 text-slate-500">Times</dt>
-        <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-slate-300">
-          <b className="font-semibold text-slate-100">{timesText(terms.times)}</b>
-          {timesExtras.map((label) => (
-            <Extra key={label} label={label} />
-          ))}
-        </dd>
-      </div>
-    </dl>
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
+      <span>{timesText(terms.times)}</span>
+      {timesExtras.map((label) => (
+        <Extra key={label} label={label} />
+      ))}
+    </div>
   );
 }
 
@@ -188,7 +146,7 @@ export function DamageSources({ sources, character, creature }: { sources: Damag
                   </td>
                   {FIGURES.map((f) => (
                     <td key={f} className={`${TD} ${source[f] === 0 ? "text-slate-600" : ""}`}>
-                      {source[f] === 0 ? <span title={figureExplain(source, f).summary}>—</span> : <Figure value={num(source[f], 1)} explanation={figureExplain(source, f)} />}
+                      {source[f] === 0 ? <Figure value="—" explanation={figureExplain(source, f)} /> : <Figure value={num(source[f], 1)} explanation={figureExplain(source, f)} />}
                     </td>
                   ))}
                 </tr>
