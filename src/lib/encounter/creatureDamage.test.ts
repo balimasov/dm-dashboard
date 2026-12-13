@@ -231,7 +231,7 @@ describe("action economy", () => {
     const pricey = makeTrait({ name: "Wing Attack", group: "legendary", description: "Costs 2 Actions.", attack: { attackType: "melee", attackBonus: 8, damage: [{ dice: "1d8", damageType: "bludgeoning" }] } });
     const d = creatureDamage(makeCreature({ traits: [staff, cheap, pricey] }), ctx);
     const row = d.sources.find((s) => s.label === "Legendary actions")!;
-    expect(row.detail).toContain("Tail ×3");
+    expect(row.terms?.damage.kind === "parts" && row.terms.damage.parts.map((p) => p.label)).toContain("Tail ×3");
   });
 
   test("a reaction attack is listed but not counted", () => {

@@ -212,8 +212,7 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
                       {source.from && !hasSheetHint(source, character, creature) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
                     </div>
                     {source.hint && !hasSheetHint(source, character, creature) && <div className="text-xs text-slate-400">{source.hint}</div>}
-                    {source.terms ? <CalcLines terms={source.terms} /> : <div className={MUTED_LABEL_CLS}>{source.detail}</div>}
-                    {source.note && <div className={`mt-0.5 ${MUTED_LABEL_CLS}`}>{source.note}</div>}
+                    {source.terms && <CalcLines terms={source.terms} />}
                   </td>
                   {FIGURES.map((f) => (
                     <td key={f} className={`${TD} ${source[f] === 0 ? "text-slate-600" : ""}`}>

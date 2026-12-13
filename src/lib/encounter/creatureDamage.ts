@@ -1,11 +1,10 @@
 import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, CreatureTrait } from "@/lib/types";
-import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
+import { AttackRoutine, applyRoutineOverride, damagePerHit, routineDamage } from "./attackRoutine";
 import { attackStep, times as timesOf, weaponFigure } from "./core/terms";
 import { CombatantDamage, DamageTerms, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { emptyTurn } from "./core/economy";
 import { lairPick, lairValue, limitedValue } from "./core/plan";
-import { diceAverage } from "./dice";
-import { attackDamageOf, optionTerms, optionDamage, optionPerHit, saveSuccess } from "./core/options";
+import { attackDamageOf, optionTerms, optionDamage, optionPerHit } from "./core/options";
 import { bestLegendary, legendaryBudget, legendaryCost, multiattackCount, multiattackPlan, traitSaveOption } from "./core/extractCreature";
 
 export { multiattackCount, multiattackPlan };
@@ -34,8 +33,6 @@ interface SaveDamage {
   perFight?: number;
   area: boolean;
   types: string[];
-  /** One plain sentence on how `perTarget` was reached. */
-  detail: string;
   /** The same in three typed parts: chance, damage, times. */
   terms: DamageTerms;
 }
@@ -46,7 +43,6 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
   if (!option || option.roll.kind !== "save") return null;
   const roll = option.roll;
   const solo = { ...ctx, areaTargets: 1 };
-  const saved = saveSuccess(ctx, roll.ability, roll.dc);
   return {
     name: trait.name,
     fullDamage: optionPerHit(option),
@@ -58,7 +54,6 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
     area: roll.area,
     types: option.types,
     terms: optionTerms(option, ctx, option.scaling?.baseLevel ?? 0, "use"),
-    detail: `DC ${roll.dc} ${roll.ability.toUpperCase()}: ${Math.round((1 - saved) * 100)}% fail × ${Math.round(optionPerHit(option))} damage${roll.half ? ", half on a save" : ""}${roll.area ? `, assumed to hit ${ctx.areaTargets} ${ctx.areaTargets === 1 ? "target" : "targets"}` : ""}`,
   };
 }
 
@@ -212,21 +207,16 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const legendaryTrait = creature.traits.find((t) => /^legendary actions/i.test(t.name));
   const useSave = unlimitedSave !== undefined && unlimitedSave.total > attackDamage;
   if (useSave && unlimitedSave) {
-    sources.push({ label: unlimitedSave.name, ref: { kind: "trait", name: unlimitedSave.name }, economy: "action", terms: unlimitedSave.terms, detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
+    sources.push({ label: unlimitedSave.name, ref: { kind: "trait", name: unlimitedSave.name }, economy: "action", terms: unlimitedSave.terms, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
   } else if (routine) {
-    const breakdown = routineBreakdown(routine, ctx.armorClass);
-    const dice = diceAverage(routine.diceCount, routine.dieSides);
-    const detail = plan && !options.attack
-      ? `Multiattack text: ${routine.attacks} attacks, each rated at the attack it names (hit chance vs AC ${Math.round(ctx.armorClass)})`
-      : `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"} × (${Math.round(breakdown.hitChance * 100)}% to hit AC ${Math.round(ctx.armorClass)} × ${Math.round((dice + routine.modifier) * 10) / 10} per hit + ${Math.round(breakdown.critChance * 100)}% crit × ${Math.round(dice * 10) / 10} extra dice)`;
     const planned = Boolean(plan && !options.attack);
     const terms: DamageTerms = planned
       ? { chance: [], damage: { kind: "parts", parts: [{ label: "per attack, each at its own to-hit, hits and crits included", average: attackDamage / routine.attacks }] }, times: timesOf(routine.attacks, "attack action") }
       : { chance: [attackStep(routine, ctx)], damage: weaponFigure(routine.diceCount, routine.dieSides, routine.modifier), times: timesOf(routine.attacks, "attack action") };
-    sources.push({ label: routineLabel, ref: attackRef, economy: "action", terms, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
+    sources.push({ label: routineLabel, ref: attackRef, economy: "action", terms, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
   }
   const bonusName = bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : bonusAttackRanked[0]?.trait.name;
-  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", ref: bonusName ? { kind: "trait", name: bonusName } : undefined, economy: "bonus", terms: { chance: [], damage: { kind: "parts", parts: [{ label: "expected, hits and saves included", average: bonusDamage }] }, times: timesOf(1, "bonus action") }, detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
+  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", ref: bonusName ? { kind: "trait", name: bonusName } : undefined, economy: "bonus", terms: { chance: [], damage: { kind: "parts", parts: [{ label: "expected, hits and saves included", average: bonusDamage }] }, times: timesOf(1, "bonus action") }, standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
   if (limitedSave) {
     const gain = Math.max(0, limitedSave.total - standardBase);
     if (gain > 0) {
@@ -239,8 +229,6 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
           chance: [...limitedSave.terms.chance, ...(limitedSave.perFight === undefined ? [{ kind: "recharge" as const, pct: Math.round(limitedSave.perRoundChance * 100) }] : [])],
           times: limitedSave.perFight !== undefined ? timesOf(1, "use", { ...(limitedSave.terms.times.targets !== undefined ? { targets: limitedSave.terms.times.targets } : {}), uses: { left: limitedSave.perFight, max: limitedSave.perFight }, rounds: { used: Math.min(limitedSave.perFight, len), of: len } }) : limitedSave.terms.times,
         },
-        note: "Replaces the basic attack, so the row shows only the gain over it.",
-        detail: `${limitedSave.detail}; replaces the basic attack — ${limitedSave.perFight !== undefined ? `${limitedSave.perFight} per day, used in the first rounds` : `round 1 uses it, later rounds ${Math.round(limitedSave.perRoundChance * 100)}% of the time`}`,
         standard: 0,
         perRound: meanOver(limitedAt),
         opening: limitedAt(0),
@@ -248,8 +236,7 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     }
   }
   if (legendary > 0) {
-    const spent = legendaryPlan.used.map((u) => `${u.name} ×${u.times}`).join(", ");
-    sources.push({ label: "Legendary actions", ref: legendaryTrait ? { kind: "trait", name: legendaryTrait.name } : undefined, economy: "legendary", terms: { chance: [], damage: { kind: "parts", parts: legendaryPlan.used.map((u) => ({ label: `${u.name} ×${u.times}`, average: (legendaryOptions.find((o) => o.name === u.name)?.damage ?? 0) * u.times })) }, times: timesOf(legendaryActions, "round", { tags: ["legendary"] }) }, detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
+    sources.push({ label: "Legendary actions", ref: legendaryTrait ? { kind: "trait", name: legendaryTrait.name } : undefined, economy: "legendary", terms: { chance: [], damage: { kind: "parts", parts: legendaryPlan.used.map((u) => ({ label: `${u.name} ×${u.times}`, average: (legendaryOptions.find((o) => o.name === u.name)?.damage ?? 0) * u.times })) }, times: timesOf(legendaryActions, "round", { tags: ["legendary"] }) }, standard: 0, perRound: legendary, opening: legendary });
   }
   if (lairOptions.length > 0) {
     const lairTrait = creature.traits.find((t) => /^lair actions?/i.test(t.name));
@@ -258,14 +245,13 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
       ref: lairTrait ? { kind: "trait", name: lairTrait.name } : undefined,
       economy: "lair",
       terms: { chance: [], damage: { kind: "parts", parts: lairOptions.map((o) => ({ label: o.name, average: o.damage })) }, times: timesOf(1, "round", { tags: ["lair"] }) },
-      detail: `One lair action each round on initiative count 20: ${lairOptions.map((o) => o.name).join(", ")}`,
       standard: 0,
       perRound: meanOver((r) => lairValue(lairValues, r)),
       opening: lairValue(lairValues, 0),
     });
   }
   for (const reaction of reactionAttacks) {
-    sources.push({ label: `Reaction · ${reaction.name}`, ref: { kind: "trait", name: reaction.name }, economy: "reaction", terms: { chance: [], damage: { kind: "none", reason: "not counted" }, times: timesOf(1, "round") }, note: "A reaction needs a trigger (an opportunity attack, being hit...).", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
+    sources.push({ label: `Reaction · ${reaction.name}`, ref: { kind: "trait", name: reaction.name }, economy: "reaction", terms: { chance: [], damage: { kind: "none", reason: "not counted" }, times: timesOf(1, "round") }, standard: 0, perRound: 0, opening: 0 });
   }
   // ---- Turn ledger: what the creature spends each round — one action (a Multiattack is one), its bonus action, its reaction, and its
   // legendary actions from the shared pool, spent between other creatures' turns.
@@ -287,7 +273,7 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   });
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {
-    sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, detail: "Your damage change for this encounter", standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });
+    sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, terms: { chance: [], damage: { kind: "parts", parts: [{ label: "every row above, scaled", average: sumOf("perRound") * (multiplier - 1) }] }, times: timesOf(1, "round") }, standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });
   }
 
   return {

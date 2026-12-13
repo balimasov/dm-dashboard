@@ -271,8 +271,9 @@ describe("two weapons, smites and two spells in a turn", () => {
     const off = d.sources.find((s) => s.label.includes("off-hand"));
     expect(off?.label).toBe("Scimitar off-hand ×1");
     expect(off?.economy).toBe("action");
-    expect(off?.detail).toMatch(/Nick/);
-    expect(off?.detail).toMatch(/adds the ability modifier/);
+    // Nick puts the extra attack inside the Attack action; the Two-Weapon Fighting style shows as the ability modifier in the dice.
+    expect(off?.terms?.times).toMatchObject({ count: 1, per: "attack action" });
+    expect(damageText(off!.terms!.damage)).toMatch(/\+ \d/);
     expect(d.routineLabel).toBe("Shortsword");
     expect(d.standard).toBeGreaterThan(14);
     expect(d.ledger![0].bonus).toEqual([]);
@@ -437,8 +438,8 @@ describe("Alor and Lilith (real exports, level 6): the same two-weapon build is 
       const off = d.sources.find((s) => s.label.includes("off-hand"));
       expect(off?.label).toBe("Scimitar off-hand ×1");
       expect(off?.economy).toBe("action");
-      expect(off?.detail).toMatch(/Scimitar has Nick/);
-      expect(off?.detail).toMatch(/Two-Weapon Fighting style adds/);
+      expect(off?.terms?.times).toMatchObject({ count: 1, per: "attack action" });
+      expect(damageText(off!.terms!.damage)).toMatch(/\+ \d/);
     }
   });
 

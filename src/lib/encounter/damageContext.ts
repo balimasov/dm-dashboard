@@ -108,16 +108,12 @@ export interface DamageSource {
   ref?: { kind: "weapon" | "spell" | "feature" | "trait" | "item"; name: string };
   /** How the number is reached, always in the same three typed parts — see `DamageTerms`. */
   terms?: DamageTerms;
-  /** One extra sentence a DM needs beside the numbers (what costs the bonus action, why a use is skipped…). */
-  note?: string;
   /**
    * What the damage costs the character in a turn: the `action` (a weapon attack, a spell cast), the `bonus` action, the `reaction`,
    * or nothing (`free` — it rides on an attack that is made anyway: Frenzy, Sneak Attack, Hunter's Mark's die). `legendary` is a
    * creature's legendary actions. Absent on pure adjustments (a manual correction, a damage multiplier).
    */
   economy?: ActionKind;
-  /** One plain sentence on how the figure was reached. */
-  detail: string;
   /** For a source that comes from a feature of the catalog: what the feature does, in the player's words. */
   hint?: string;
   /** For a source that comes from a feature: where the character has it from (a class, a subclass, a feat). */
