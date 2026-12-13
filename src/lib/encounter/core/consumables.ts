@@ -1,5 +1,5 @@
 import { abilityModifier, proficiencyBonus } from "@/lib/characterMath";
-import { Character, InventoryItem } from "@/lib/types";
+import { Character } from "@/lib/types";
 import { ActionKind } from "../damageContext";
 import { CombatOption } from "./options";
 
