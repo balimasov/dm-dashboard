@@ -1,6 +1,5 @@
 import { Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types";
 import { AllyRow, EnemyRow } from "@/lib/encounter/calculate";
-import type { CoverageReport } from "@/lib/encounter/coverage";
 import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
 import { CR_OPTIONS } from "@/lib/encounter/xpBudget";
 import { Avatar } from "@/components/Avatar";
@@ -33,31 +32,22 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-/** What the figure leaves out — one line per reason, so a DM can see what to correct by hand — and how much of the sheet the engine understood. */
-function NotCounted({ gaps, coverage }: { gaps: string[]; coverage?: CoverageReport }) {
-  const understood = coverage ? coverage.counted + coverage.ignored + coverage.noDamage + coverage.notCounted : 0;
-  const pending = coverage ? coverage.active.length + coverage.unknown.length : 0;
-  if (gaps.length === 0 && (!coverage || coverage.total === 0)) return null;
+/**
+ * Warnings about the *data* behind a figure (a Multiattack with no readable count, a stat block with no structured attack, a character whose
+ * spell damage needs a re-sync) — things the DM can fix. The engine also lists what a figure leaves out on purpose (abilities that depend
+ * on positions, riders it cannot forecast, scrolls); those "Not counted" lines are not shown.
+ */
+function DataWarnings({ gaps }: { gaps: string[] }) {
+  const shown = gaps.filter((gap) => !gap.startsWith("Not counted — "));
+  if (shown.length === 0) return null;
   return (
     <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-      {gaps.length > 0 && (
-        <>
-          <h5 className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-400">Not counted</h5>
-          <ul className="space-y-0.5 text-xs text-amber-200">
-            {gaps.map((gap) => (
-              <li key={gap}>{gap.replace(/^Not counted — /, "")}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      {coverage && coverage.total > 0 && (
-        <p className="text-xs text-slate-500">
-          Abilities understood: {understood} of {coverage.total} ({coverage.counted} counted in the damage
-          {coverage.notCounted > 0 ? `, ${coverage.notCounted} known but not forecastable` : ""}
-          {pending > 0 ? `, ${pending} not classified yet` : ""}).
-          {coverage.unknown.length > 0 && ` Unclassified: ${coverage.unknown.slice(0, 5).join(", ")}${coverage.unknown.length > 5 ? ` and ${coverage.unknown.length - 5} more` : ""}.`}
-        </p>
-      )}
+      <h5 className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-400">Check the data</h5>
+      <ul className="space-y-0.5 text-xs text-amber-200">
+        {shown.map((gap) => (
+          <li key={gap}>{gap}</li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -155,7 +145,7 @@ export function CombatantInspector({
       </div>
 
       <Block title="Damage sources">
-        <NotCounted gaps={row.gaps} coverage={row.coverage} />
+        <DataWarnings gaps={row.gaps} />
         <DamageSources sources={row.sources} character={enemy ? undefined : row.character} creature={row.creature} />
       </Block>
 
