@@ -24,6 +24,18 @@ export const NEUTRAL_CONTEXT: DamageContext = {
 /** How many rounds ahead the forecast looks. */
 export const FORECAST_ROUNDS = 10;
 
+/**
+ * How a damage figure is reached, in three parts that are never mixed in one expression: the `chance` that it happens (to hit, to fail a
+ * save, that one of several attacks hits), the `damage` when it does, and `times` — how often per turn or round. The figure of the row
+ * is chance × damage × times, spelled out part by part.
+ */
+export interface DamageCalc {
+  /** Absent when it always happens (Action Surge repeating the attacks, Magic Missile). */
+  chance?: string;
+  damage: string;
+  times: string;
+}
+
 /** What a source of damage uses up in a turn — see `DamageSource.economy`. */
 export type ActionKind = "action" | "bonus" | "reaction" | "free" | "legendary";
 
@@ -41,6 +53,12 @@ export interface TurnLedger {
  */
 export interface DamageSource {
   label: string;
+  /** The sheet entry this row comes from, so the table can show the app's own hint for it (a weapon's, a spell's or a feature's). */
+  ref?: { kind: "weapon" | "spell" | "feature"; name: string };
+  /** How the number is reached, always in the same three parts — see `DamageCalc`. */
+  calc?: DamageCalc;
+  /** One extra sentence a DM needs beside the numbers (what costs the bonus action, why a use is skipped…). */
+  note?: string;
   /**
    * What the damage costs the character in a turn: the `action` (a weapon attack, a spell cast), the `bonus` action, the `reaction`,
    * or nothing (`free` — it rides on an attack that is made anyway: Frenzy, Sneak Attack, Hunter's Mark's die). `legendary` is a

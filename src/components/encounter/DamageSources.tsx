@@ -1,4 +1,9 @@
-import { ActionKind, DamageSource, TurnLedger } from "@/lib/encounter/damageContext";
+import { Character, RARITY_COLOR } from "@/lib/types";
+import { ActionKind, DamageCalc, DamageSource, TurnLedger } from "@/lib/encounter/damageContext";
+import { InfoTooltip } from "@/components/InfoTooltip";
+import { AttackHintPanel } from "@/components/ui/AttackDisplay";
+import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
+import { FeatureHintPanel } from "@/components/ui/RecoveryBadge";
 import { MetaBadge } from "@/components/ui/MetaBadge";
 import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
@@ -21,6 +26,53 @@ const ECONOMY: Record<ActionKind, { label: string; tone: keyof typeof CHIP_TONE_
 function EconomyBadge({ economy }: { economy: ActionKind }) {
   const e = ECONOMY[economy];
   return <MetaBadge label={e.label} panel={e.meaning} colorClassName={CHIP_TONE_CLASSES[e.tone]} />;
+}
+
+/**
+ * The row's name. When the row comes from a weapon, spell or feature on the character's sheet, the name opens the same hint panel the
+ * sheet itself shows for it — so the rule text behind a number is one hover away, wherever the number appears.
+ */
+function SourceName({ source, character }: { source: DamageSource; character?: Character }) {
+  const ref = source.ref;
+  if (character && ref) {
+    if (ref.kind === "weapon") {
+      const attack = character.attacks.find((a) => a.name === ref.name);
+      if (attack) return <InfoTooltip panel={<AttackHintPanel attack={attack} />}><span className={RARITY_COLOR[attack.rarity ?? "Common"]}>{source.label}</span></InfoTooltip>;
+    } else if (ref.kind === "spell") {
+      const spell = character.knownSpells.find((sp) => sp.name === ref.name);
+      if (spell) return <InfoTooltip panel={<KnownSpellHintPanel spell={spell} />}>{source.label}</InfoTooltip>;
+    } else {
+      const feature = character.features.find((f) => f.name === ref.name);
+      if (feature) return <InfoTooltip panel={<FeatureHintPanel feature={feature} />}>{source.label}</InfoTooltip>;
+    }
+  }
+  return <>{source.label}</>;
+}
+
+/** Does this row get a hint panel from the sheet (so the catalog's own one-line hint is not shown twice)? */
+function hasSheetHint(source: DamageSource, character?: Character): boolean {
+  const ref = source.ref;
+  if (!character || !ref) return false;
+  if (ref.kind === "weapon") return character.attacks.some((a) => a.name === ref.name);
+  if (ref.kind === "spell") return character.knownSpells.some((sp) => sp.name === ref.name);
+  return character.features.some((f) => f.name === ref.name);
+}
+
+/** How the number is reached, always the same three parts in the same order: the chance, the damage, how often. */
+function CalcLines({ calc }: { calc: DamageCalc }) {
+  const parts: Array<[string, string]> = [];
+  if (calc.chance) parts.push(["Chance", calc.chance]);
+  parts.push(["Damage", calc.damage], ["Times", calc.times]);
+  return (
+    <dl className="mt-0.5 space-y-0.5 text-xs">
+      {parts.map(([label, text]) => (
+        <div key={label} className="flex gap-2">
+          <dt className="w-14 shrink-0 text-slate-500">{label}</dt>
+          <dd className="min-w-0 text-slate-300">{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 /** One line per round of what the character spends — a round that lists two bonus actions is a bug in the data. */
@@ -48,7 +100,7 @@ function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
  * rows add up exactly to the figures in the tables above, so any number can
  * be traced to the line that produced it.
  */
-export function DamageSources({ sources, count = 1, ledger }: { sources: DamageSource[]; count?: number; ledger?: TurnLedger[] }) {
+export function DamageSources({ sources, count = 1, ledger, character }: { sources: DamageSource[]; count?: number; ledger?: TurnLedger[]; character?: Character }) {
   const total = (f: (typeof FIGURES)[number]) => sources.reduce((t, s) => t + s[f], 0);
   return (
     <div className={`${DIM_ROW_CARD_CLS} p-3`}>
@@ -80,16 +132,17 @@ export function DamageSources({ sources, count = 1, ledger }: { sources: DamageS
                 <tr key={source.label} className="border-t border-slate-800 align-top">
                   <td className="px-2 py-1.5 text-left">
                     <div className="font-semibold text-slate-100">
-                      {source.label}
+                      <SourceName source={source} character={character} />
                       {source.economy && (
                         <span className="ml-2 inline-block align-middle">
                           <EconomyBadge economy={source.economy} />
                         </span>
                       )}
-                      {source.from && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
+                      {source.from && !hasSheetHint(source, character) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
                     </div>
-                    {source.hint && <div className="text-xs text-slate-400">{source.hint}</div>}
-                    <div className={MUTED_LABEL_CLS}>{source.detail}</div>
+                    {source.hint && !hasSheetHint(source, character) && <div className="text-xs text-slate-400">{source.hint}</div>}
+                    {source.calc ? <CalcLines calc={source.calc} /> : <div className={MUTED_LABEL_CLS}>{source.detail}</div>}
+                    {source.note && <div className={`mt-0.5 ${MUTED_LABEL_CLS}`}>{source.note}</div>}
                   </td>
                   {FIGURES.map((f) => (
                     <td key={f} className={`${TD} ${source[f] === 0 ? "text-slate-600" : ""}`}>

@@ -467,3 +467,37 @@ describe("Alor and Lilith (real exports, level 6): the same two-weapon build is 
     for (const turn of l.ledger!) expect(turn.bonus.length).toBeLessThanOrEqual(1);
   });
 });
+
+describe("every row explains itself the same way: chance, damage, times — and points at its sheet entry", () => {
+  const names = [
+    "artificer-battle-smith-20", "barbarian-path-of-the-wild-heart-20", "bard-college-of-valor-20", "cleric-life-domain-20", "druid-circle-of-the-moon-20",
+    "fighter-eldritch-knight-20", "monk-warrior-open-hand-20", "paladin-oath-of-vengeance-20", "ranger-beast-master-20", "rogue-arcane-trickster-20",
+    "sorcerer-draconic-sorcery-20", "warlock-fiend-patron-20", "wizard-diviner-20", "alor-fighter-two-weapons-6", "lilith-paladin-two-weapons-6",
+  ];
+
+  test.each(names)("%s: each real row has calc.damage and calc.times, a chance when it rolls, and a ref that exists on the sheet", (name) => {
+    const c = load(name);
+    const d = characterDamage(c, ctx, "rested", 5);
+    for (const s of d.sources) {
+      if (s.label === "Manual correction") continue;
+      expect(s.calc, s.label).toBeDefined();
+      expect(s.calc!.damage.length, s.label).toBeGreaterThan(0);
+      expect(s.calc!.times.length, s.label).toBeGreaterThan(0);
+      // A chance never carries the damage number, and a damage line never carries a percentage of hitting: they are kept apart.
+      expect(s.calc!.damage, s.label).not.toMatch(/% to hit|% that/);
+      if (s.ref) {
+        const found = s.ref.kind === "weapon" ? c.attacks.some((a) => a.name === s.ref!.name) : s.ref.kind === "spell" ? c.knownSpells.some((sp) => sp.name === s.ref!.name) : c.features.some((f) => f.name === s.ref!.name);
+        expect(found, `${s.label} → ${s.ref.kind} ${s.ref.name}`).toBe(true);
+      }
+    }
+  });
+
+  test("Alor's main row reads: chance to hit, damage per hit, times", () => {
+    const d = characterDamage(load("alor-fighter-two-weapons-6"), { armorClass: 14, saveBonus: () => 2, areaTargets: 3 }, "rested", 4);
+    const main = d.sources[0];
+    expect(main.ref).toEqual({ kind: "weapon", name: "Whisper of the Underdark" });
+    expect(main.calc?.chance).toMatch(/^80% to hit \(\+9 vs AC 14\), 5% to crit$/);
+    expect(main.calc?.damage).toMatch(/^9\.5 per hit \(1d6 \+ 6\); a crit adds 3\.5$/);
+    expect(main.calc?.times).toBe("2 attacks of the Attack action");
+  });
+});

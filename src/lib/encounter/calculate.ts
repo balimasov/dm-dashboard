@@ -22,6 +22,8 @@ export interface AllyRow extends RowBase {
   kind: AllyKind;
   /** e.g. "Elf Paladin 5" or the creature type. */
   subtitle: string;
+  /** The sheet itself, for a player character — so the damage table can show the app's own hint for each weapon, spell and feature in it. */
+  character?: Character;
   level?: number;
   hp: number;
   maxHp: number;
@@ -225,6 +227,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         ...damage,
         id: c.id,
         kind: "character",
+        character: c,
         name: c.name,
         subtitle: `${c.race} ${c.className} ${c.level}`.trim(),
         avatarUrl: c.avatarUrl,
