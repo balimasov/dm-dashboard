@@ -85,9 +85,11 @@ export function TabStrip<T extends string>({
             current === tab.key ? "border-sky-400 text-sky-400" : "border-transparent text-slate-500 hover:text-slate-200"
           }`}
         >
-          <span aria-hidden="true" className="leading-none">
-            {tab.icon}
-          </span>
+          {tab.icon !== "" && (
+            <span aria-hidden="true" className="leading-none">
+              {tab.icon}
+            </span>
+          )}
           {tab.text}
         </button>
       ))}

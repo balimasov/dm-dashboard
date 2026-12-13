@@ -1,5 +1,5 @@
 import { Character, Creature, RARITY_COLOR } from "@/lib/types";
-import { ActionKind, DamageSource, DamageTerms, TurnLedger } from "@/lib/encounter/damageContext";
+import { ActionKind, DamageSource, DamageTerms } from "@/lib/encounter/damageContext";
 import { chanceLines, chanceProduct, damageChips, damageText, timesChips, timesText } from "@/lib/encounter/core/terms";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { AttackHintPanel } from "@/components/ui/AttackDisplay";
@@ -9,12 +9,11 @@ import { CreatureAbilityHintPanel } from "@/components/CreatureAbilitiesPanel";
 import { ItemHintPanel } from "@/components/ui/ItemHintPanel";
 import { MetaBadge } from "@/components/ui/MetaBadge";
 import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
-import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
 import { MUTED_LABEL_CLS } from "@/components/ui/typography";
 import { DMG_LABELS } from "./damageLabels";
 import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
-import { TD, TH, TH_LEFT } from "./CombatantTable";
+import { TD, TH_LEFT, TH_WRAP } from "./tableStyles";
 
 const FIGURES = ["standard", "perRound", "opening"] as const;
 
@@ -133,66 +132,28 @@ function CalcLines({ terms }: { terms: DamageTerms }) {
   );
 }
 
-/** One line per round of what the character spends — a round that lists two bonus actions is a bug in the data. */
-function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
-  const rows = ledger.slice(0, 3);
-  const extras = rows.some((t) => t.legendary.length > 0 || t.lair.length > 0);
-  return (
-    <div className="mt-3 overflow-x-auto rounded-lg border border-slate-800 p-3">
-      <h5 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Action economy per round</h5>
-      <table className="w-full min-w-[480px] text-xs text-slate-400">
-        <thead>
-          <tr>
-            <th className={TH_LEFT}>Round</th>
-            <th className={TH_LEFT}>Action</th>
-            <th className={TH_LEFT}>Bonus action</th>
-            <th className={TH_LEFT}>Reaction</th>
-            {extras && <th className={TH_LEFT}>Legendary / lair</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((turn, r) => (
-            <tr key={r} className="border-t border-slate-800/60 align-top">
-              <td className="py-1 pr-2 font-semibold text-slate-300">{r + 1}</td>
-              <td className="py-1 pr-2">{turn.action.join(" + ") || "—"}</td>
-              <td className="py-1 pr-2">{turn.bonus.join(" + ") || "—"}</td>
-              <td className="py-1 pr-2">{turn.reaction.join(" + ") || "—"}</td>
-              {extras && (
-                <td className="py-1">
-                  {[turn.legendary.length > 0 ? `Legendary (${turn.legendarySpent}): ${turn.legendary.join(" + ")}` : "", turn.lair.length > 0 ? `Lair: ${turn.lair.join(" + ")}` : ""].filter(Boolean).join(" · ") || "—"}
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 /**
- * "Where the numbers come from": one table that breaks the three damage
+ * The damage sources of one combatant: one table that breaks the three damage
  * figures of a combatant into their sources (the attack routine, Sneak
  * Attack, a spell slot, Action Surge, a breath weapon, legendary actions,
  * the DM's own tweaks), each with one sentence on how it was reached. The
  * rows add up exactly to the figures in the tables above, so any number can
  * be traced to the line that produced it.
  */
-export function DamageSources({ sources, count = 1, ledger, character, creature }: { sources: DamageSource[]; count?: number; ledger?: TurnLedger[]; character?: Character; creature?: Creature }) {
+export function DamageSources({ sources, character, creature }: { sources: DamageSource[]; character?: Character; creature?: Creature }) {
   const total = (f: (typeof FIGURES)[number]) => sources.reduce((t, s) => t + s[f], 0);
   return (
-    <div className={`${DIM_ROW_CARD_CLS} p-3`}>
-      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Where the damage numbers come from</h4>
+    <div>
       {sources.length === 0 ? (
         <p className={MUTED_LABEL_CLS}>No structured damage to break down — set the figures by hand.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-[13px]">
+          <table className="w-full text-[13px]">
             <thead>
               <tr>
                 <th className={TH_LEFT}>Source</th>
                 {FIGURES.map((f) => (
-                  <th key={f} className={TH}>
+                  <th key={f} className={TH_WRAP}>
                     <InfoLabel label={DMG_LABELS[f].label} description={DMG_LABELS[f].description} />
                   </th>
                 ))}
@@ -224,9 +185,7 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-700 font-semibold text-slate-100">
-                <td className="px-2 py-1.5 text-left">
-                  Total{count > 1 ? ` per creature (×${count} in the table)` : ""}
-                </td>
+                <td className="px-2 py-1.5 text-left">Total</td>
                 {FIGURES.map((f) => (
                   <td key={f} className={TD}>
                     {num(total(f), 1)}
@@ -237,7 +196,6 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
           </table>
         </div>
       )}
-      {ledger && ledger.length > 0 && <TurnLedgerBlock ledger={ledger} />}
       <p className={`mt-2 ${MUTED_LABEL_CLS}`}>Hit chances use the average AC of the other side; a natural 20 always hits, a natural 1 always misses.</p>
     </div>
   );

@@ -88,7 +88,7 @@ export function ForecastBlock({ calc, targetRounds, open, onToggle }: { calc: En
       actions={!open ? <span className="text-xs tabular-nums text-slate-500">{endRound === null ? (forecast.length > 0 ? `over ${forecast.length} rounds` : "—") : `ends in round ${endRound}`}</span> : undefined}
     >
       {forecast.length === 0 ? (
-        <p className="text-sm text-slate-500">Count at least one enemy in Encounter setup to see the forecast.</p>
+        <p className="text-sm text-slate-500">Count at least one enemy in the Combatants section to see the forecast.</p>
       ) : (
         <>
           <div className="mb-2.5 grid grid-cols-2 gap-2.5">

@@ -54,7 +54,7 @@ export function DprBreakdown({
 }) {
   const [previewAc, setPreviewAc] = useState<number | null>(null);
   if (!routine) {
-    return <p className="rounded-lg border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-500">No structured attack to break down — set the damage figures by hand above.</p>;
+    return <p className="text-sm text-slate-500">No structured attack to break down — nothing to adjust.</p>;
   }
   const ac = previewAc ?? autoArmorClass;
   const result = routineBreakdown(routine, ac);
@@ -63,8 +63,8 @@ export function DprBreakdown({
   const patch = (changes: AttackRoutineOverride) => onOverride({ ...override, ...changes });
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attack routine behind Dmg · basic — edit any input</h4>
         <span className="text-xs tabular-nums text-slate-400">
           {routine.attacks} × ({num(result.hitChance * 100)}% hit × {num(perHit, 1)} per hit + {num(result.critChance * 100)}% crit × {num(dice, 1)} extra dice) = <b className="text-emerald-400">{num(result.expectedDamage, 1)}</b>

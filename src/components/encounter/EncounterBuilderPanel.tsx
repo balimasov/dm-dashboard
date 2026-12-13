@@ -10,13 +10,16 @@ import { CharacterDetailsModal } from "@/components/CharacterDetailsModal";
 import { CreatureDetailsModal } from "@/components/CreatureDetailsModal";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
+import { TabDef } from "@/components/ui/TabBar";
+import { TabStrip } from "@/components/ui/TabStrip";
 import { FloatingPanel } from "@/components/ui/FloatingPanel";
 import { PencilIcon } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/IconButton";
 import { EMPTY_STATE_CLS, INLINE_ERROR_CLS, MODAL_TITLE_CLS } from "@/components/ui/typography";
+import { CombatantsView } from "./CombatantsView";
 import { CombatantTab, DamageAnalysisBlocks } from "./DamageAnalysisBlock";
-import { EncounterSetupBlock } from "./EncounterSetupBlock";
 import { EncountersList } from "./EncountersList";
+import { FightBar } from "./FightBar";
 import { ForecastBlock } from "./ForecastBlock";
 import { KeyMetricsBlock } from "./KeyMetricsBlock";
 import { DifficultyBlock } from "./DifficultyBlock";
@@ -26,7 +29,7 @@ function serialize(e: Encounter): string {
   return JSON.stringify({ name: e.name, targetRounds: e.targetRounds, resourceMode: e.resourceMode, countAllies: e.countAllies, allies: e.allies, enemies: e.enemies });
 }
 
-const TAB_OF_KIND: Record<AllyKind, CombatantTab> = { character: "character", npc: "npc", companion: "companion" };
+type Section = "combatants" | "overview";
 
 /**
  * The Encounter Builder window (opened from its floating button, same
@@ -58,8 +61,8 @@ export function EncounterBuilderPanel({
   const { encounters, loadError, addEncounter, updateEncounter, duplicateEncounter, removeEncounter } = useEncounters(campaignId);
   const [draft, setDraft] = useState<Encounter | null>(null);
   const [savedJson, setSavedJson] = useState("");
-  const [tab, setTab] = useState<CombatantTab>("character");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>("combatants");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closedBlocks, setClosedBlocks] = useState<Record<string, boolean>>({});
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -81,7 +84,7 @@ export function EncounterBuilderPanel({
   const load = useCallback((encounter: Encounter) => {
     setDraft(structuredClone(encounter));
     setSavedJson(serialize(encounter));
-    setEditingId(null);
+    setSelectedId(null);
     setRenaming(false);
     setError(null);
   }, []);
@@ -179,13 +182,18 @@ export function EncounterBuilderPanel({
       }
     });
 
-  function jumpToCombatant(target: CombatantTab, id: string) {
-    setClosedBlocks((c) => ({ ...c, setup: false }));
-    setTab(target);
-    setEditingId(id);
-    // Only a jump from a damage bar scrolls — the row has to have rendered (and the Setup block opened) first.
+  // A click on a damage bar opens that combatant in the Combatants section — the row has to have rendered first before it can scroll into view.
+  function jumpToCombatant(_target: CombatantTab, id: string) {
+    setSection("combatants");
+    setSelectedId(id);
     setTimeout(() => document.getElementById(`enc-row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 0);
   }
+
+  const counted = calc ? `${calc.allies.filter((a) => a.kind === "character" && a.included).length} + ${calc.enemy.creatures}` : "";
+  const sectionTabs: TabDef<Section>[] = [
+    { key: "combatants", icon: "", text: `Combatants ${counted}` },
+    { key: "overview", icon: "", text: "Overview" },
+  ];
 
   return (
     <>
@@ -247,41 +255,38 @@ export function EncounterBuilderPanel({
               </Button>
             </div>
 
-            <DifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
-            <KeyMetricsBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("metrics")} onToggle={() => toggleBlock("metrics")} />
-            <EncounterSetupBlock
-              draft={draft}
-              calc={calc}
-              tab={tab}
-              onTab={(t) => {
-                setTab(t);
-              }}
-              editingId={editingId}
-              onEdit={setEditingId}
-              onPatch={patch}
-              onAlly={patchAlly}
-              onEnemy={patchEnemy}
-              onToggleAllAllies={(kind, included) => {
-                setTab(TAB_OF_KIND[kind]);
-                toggleAllAllies(kind, included);
-              }}
-              onToggleAllEnemies={toggleAllEnemies}
-              onResetAlly={resetAlly}
-              onResetEnemy={resetEnemy}
-              onOpenCard={(kind, id) => setViewing({ kind, id })}
-              open={isOpen("setup")}
-              onToggle={() => toggleBlock("setup")}
-            />
-            <DamageAnalysisBlocks
-              calc={calc}
-              mode={draft.resourceMode}
-              openParty={isOpen("party")}
-              openEnemies={isOpen("enemies")}
-              onToggleParty={() => toggleBlock("party")}
-              onToggleEnemies={() => toggleBlock("enemies")}
-              onOpenCombatant={jumpToCombatant}
-            />
-            <ForecastBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("forecast")} onToggle={() => toggleBlock("forecast")} />
+            <FightBar draft={draft} calc={calc} onPatch={patch} />
+            <TabStrip tabs={sectionTabs} current={section} onChange={setSection} scrollIntoViewOnChange={false} />
+            {section === "combatants" ? (
+              <CombatantsView
+                draft={draft}
+                calc={calc}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onAlly={patchAlly}
+                onEnemy={patchEnemy}
+                onToggleAllAllies={toggleAllAllies}
+                onToggleAllEnemies={toggleAllEnemies}
+                onResetAlly={resetAlly}
+                onResetEnemy={resetEnemy}
+                onOpenCard={(kind, id) => setViewing({ kind, id })}
+              />
+            ) : (
+              <>
+                <DifficultyBlock calc={calc} open={isOpen("official")} onToggle={() => toggleBlock("official")} />
+                <KeyMetricsBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("metrics")} onToggle={() => toggleBlock("metrics")} />
+                <DamageAnalysisBlocks
+                  calc={calc}
+                  mode={draft.resourceMode}
+                  openParty={isOpen("party")}
+                  openEnemies={isOpen("enemies")}
+                  onToggleParty={() => toggleBlock("party")}
+                  onToggleEnemies={() => toggleBlock("enemies")}
+                  onOpenCombatant={jumpToCombatant}
+                />
+                <ForecastBlock calc={calc} targetRounds={draft.targetRounds} open={isOpen("forecast")} onToggle={() => toggleBlock("forecast")} />
+              </>
+            )}
           </>
         )}
       </div>

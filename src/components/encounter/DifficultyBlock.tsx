@@ -23,8 +23,8 @@ const RATING_FILL_CLS: Record<OfficialRating, string> = {
 };
 
 const NO_RATING_HINT: Partial<Record<OfficialRating, string>> = {
-  "No Party": "Count at least one player character in Encounter setup to get a budget.",
-  "No Encounter": "Count at least one enemy in Encounter setup to rate the fight.",
+  "No Party": "Count at least one player character in the Combatants section to get a budget.",
+  "No Encounter": "Count at least one enemy in the Combatants section to rate the fight.",
 };
 
 /**

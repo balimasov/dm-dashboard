@@ -67,7 +67,7 @@ function Tiles({ tiles, burstShare, hpOf, tips }: { tiles: SideTiles; burstShare
 }
 
 function Bars({ bars, max, perRoundCls, perRoundTextCls, onOpen, showSpent }: { bars: Bar[]; max: number; perRoundCls: string; perRoundTextCls: string; onOpen: (tab: CombatantTab, id: string) => void; showSpent: boolean }) {
-  if (bars.length === 0) return <p className="py-2 text-sm text-slate-600">Nobody is counted in Encounter setup.</p>;
+  if (bars.length === 0) return <p className="py-2 text-sm text-slate-600">Nobody is counted in Combatants.</p>;
   return (
     <ul>
       {bars.map((bar) => (
@@ -131,7 +131,7 @@ function Legend({ items }: { items: Array<{ cls: string; label: string; style?: 
 /**
  * Per-combatant damage for each side on one shared scale (so the two sides
  * compare by eye), each followed by the same four headline figures. Only the
- * combatants counted in Encounter setup appear. Clicking a bar jumps to that
+ * combatants counted in the Combatants section appear. Clicking a bar jumps to that
  * combatant's breakdown.
  */
 export function DamageAnalysisBlocks({
