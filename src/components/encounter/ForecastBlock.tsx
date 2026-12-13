@@ -15,8 +15,8 @@ function Tile({ label, value, tone, sub }: { label: string; value: React.ReactNo
   );
 }
 
-/** The widest the chart is drawn; on a narrower screen it is drawn at the screen's own width, so its text is never scaled down. */
-const MAX_W = 760;
+/** Drawn at its container's real width, so its text is never scaled; this is only the width before the first measurement. */
+const FALLBACK_W = 760;
 const MIN_W = 260;
 const H = 250;
 
@@ -29,7 +29,7 @@ const H = 250;
  */
 export function ForecastBlock({ calc, targetRounds, open, onToggle }: { calc: EncounterCalculation; targetRounds: number; open: boolean; onToggle: () => void }) {
   const [chartRef, measured] = useElementWidth<HTMLDivElement>();
-  const W = Math.min(MAX_W, Math.max(MIN_W, measured || MAX_W));
+  const W = Math.max(MIN_W, measured || FALLBACK_W);
   // On a phone the chart has little room: tighter margins, but the text stays 12–14 px — a screen pixel per viewBox unit.
   const compact = W < 520;
   const PAD = compact ? 26 : 44;
