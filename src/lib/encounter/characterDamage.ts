@@ -4,6 +4,7 @@ import { ActionKind, CombatantDamage, DamageContext, DamageSource, FORECAST_ROUN
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { multiHit, sustainedSpell, upcastDice } from "./spellRules";
+import { abilityModifier } from "@/lib/characterMath";
 
 type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
 
@@ -143,6 +144,31 @@ interface CandidateRoutine {
   /** For a saving-throw cantrip (no attack roll): the chance the target fails its save. */
   hitChance?: number;
   routine: AttackRoutine | null;
+  /** Two-weapon fighting: one more attack with a different Light weapon (see `lightOffhand`). */
+  offhand?: { attack: Attack; routine: AttackRoutine; damage: number; economy: "bonus" | "action"; style: boolean };
+}
+
+const hasProp = (a: Attack, name: string) => a.properties.some((p) => p.toLowerCase() === name.toLowerCase());
+
+/**
+ * The extra attack of the Light property: after attacking with a Light weapon, one attack with a *different* Light weapon — as a bonus
+ * action, or as part of the Attack action when the main weapon has the Nick mastery. It adds no ability modifier to damage unless
+ * the Two-Weapon Fighting style says so. D&D Beyond's damage already includes the modifier, so it is taken back out here.
+ */
+function lightOffhand(main: Attack, c: Character, ctx: DamageContext, mode: EncounterResourceMode): CandidateRoutine["offhand"] {
+  if (main.attackType !== "melee" || !hasProp(main, "Light")) return undefined;
+  const style = c.features.some((f) => /^Two-Weapon Fighting/i.test(f.name));
+  let best: CandidateRoutine["offhand"];
+  for (const other of c.attacks) {
+    if (other.id === main.id || other.attackType !== "melee" || !hasProp(other, "Light") || /^Unarmed Strike$/i.test(other.name)) continue;
+    const base = weaponRoutine(other, c, mode);
+    if (!base) continue;
+    const mod = abilityModifier(hasProp(other, "Finesse") ? Math.max(c.stats.str, c.stats.dex) : c.stats.str);
+    const routine: AttackRoutine = { ...base, attacks: 1, modifier: style ? base.modifier : base.modifier - Math.max(0, mod) };
+    const damage = routineDamage(routine, ctx.armorClass);
+    if (!best || damage > best.damage) best = { attack: other, routine, damage, economy: main.mastery === "Nick" ? "action" : "bonus", style };
+  }
+  return best;
 }
 
 function candidateRoutines(c: Character, ctx: DamageContext, mode: EncounterResourceMode): CandidateRoutine[] {
@@ -155,6 +181,13 @@ function candidateRoutines(c: Character, ctx: DamageContext, mode: EncounterReso
       const base = routineDamage(routine, ctx.armorClass);
       const sneak = sneakExpected(c, attack, routineBreakdown(routine, ctx.armorClass).hitChance, routine.attacks);
       out.push({ label: attack.name, attack, expected: base + sneak, base, routine });
+      // A Monk's bonus action already goes on Martial Arts strikes; everyone else can fight with two Light weapons.
+      const offhand = c.className === "Monk" ? undefined : lightOffhand(attack, c, ctx, mode);
+      if (offhand) {
+        const b = routineBreakdown(routine, ctx.armorClass);
+        const sneakBoth = sneakExpected(c, attack, b.hitChance, routine.attacks + 1);
+        out.push({ label: attack.name, attack, expected: base + offhand.damage + sneakBoth, base, routine, offhand });
+      }
     }
   }
   const agonizing = c.features.some((f) => /^Agonizing Blast/i.test(f.name));
@@ -236,7 +269,7 @@ const castingIs = (spell: KnownSpell, pattern: RegExp) => pattern.test(spell.cas
  * round 1. A spell is cast at the highest slot that is left (its dice grow by
  * the rules in `spellRules.ts`).
  */
-function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): ExtraSchedule {
+function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, repeatable: number, hitChance: number, critChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): ExtraSchedule {
   const allSlots = slotPool(c, mode).sort((a, b) => b - a);
   // A concentration rider (Hex, Hunter's Mark) costs the smallest slot, unless it is free.
   if (reserveSlot && allSlots.length > 0) allSlots.pop();
@@ -250,7 +283,12 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   const smite = c.knownSpells.find((s) => s.name === "Divine Smite");
   // 2024: Divine Smite is a bonus-action spell; 2014 (no casting time on the sheet): it is free on a hit.
   const smiteCostsBonus = smite ? castingIs(smite, /bonus/i) : false;
-  const pHitOnce = 1 - (1 - hitChance) ** attacks;
+  // A smite is added to a hit, and its dice are doubled on a crit.
+  const pHitOnce = 1 - (1 - hitChance) ** attacks + (1 - (1 - critChance) ** attacks);
+  // The Paladin's free Divine Smite (once per Long Rest, no slot) is a "level 0" token only a smite can use.
+  if (smite) for (let i = 0; i < (limitedUses(c, /^Divine Smite/i, mode) ?? 0); i++) allSlots.push(0);
+  // Quickened Spell (2 sorcery points): a spell with a casting time of an action is cast with the bonus action, leaving the action for a cantrip or weapon.
+  const quickenedCasts = c.features.some((f) => /^(Metamagic: )?Quickened Spell/i.test(f.name)) ? Math.floor((limitedUses(c, /Sorcery Points/i, mode) ?? 0) / 2) : 0;
   const bonusFree = (r: number) => !bonus.everyRound && !(r === 0 && bonus.castInRoundOne);
 
   /** Greedy plan for the given slots: each round, the single best use — an action spell, a Smite or a bonus-action spell. */
@@ -258,13 +296,16 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     const extra: number[] = Array.from({ length: rounds }, () => 0);
     const picks: Pick[] = [];
     const remaining = [...pool];
+    let quickened = quickenedCasts;
     for (let r = 0; r < rounds && remaining.length > 0; r++) {
       if (blocked.has(r)) continue;
-      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind };
+      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind, quick: false };
+      // `remaining` runs from the highest slot to the lowest, and a tie goes to the lower one: a smite maxes out at 5d8, so a 5th-level slot is not wasted on it.
       remaining.forEach((level, index) => {
         let gain = 0;
         let label = "";
         let economy: ActionKind = "action";
+        let quick = false;
         for (const spell of actionSpells) {
           if (spell.level > level || skip(spell)) continue;
           const g = spellExpected(spell, c, ctx, level) - standard;
@@ -272,6 +313,17 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
             gain = g;
             label = spell.name;
             economy = "action";
+            quick = false;
+          }
+          // Quickened: the same spell with the bonus action instead, on top of the basic action (which then can only be a cantrip or a weapon attack).
+          if (quickened > 0 && bonusFree(r)) {
+            const q = spellExpected(spell, c, ctx, level);
+            if (q > gain) {
+              gain = q;
+              label = spell.name;
+              economy = "bonus";
+              quick = true;
+            }
           }
         }
         if (bonusFree(r)) {
@@ -282,23 +334,35 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
               gain = g;
               label = spell.name;
               economy = "bonus";
+              quick = false;
             }
           }
         }
         if (smite && (!smiteCostsBonus || bonusFree(r))) {
-          const g = diceAverage(Math.min(5, 1 + level), 8) * pHitOnce;
+          const g = diceAverage(Math.min(5, 1 + Math.max(1, level)), 8) * pHitOnce;
           if (g > gain) {
             gain = g;
             label = "Divine Smite";
             economy = smiteCostsBonus ? "bonus" : "free";
+            quick = false;
           }
         }
-        if (gain > best.gain + 1e-9) best = { gain, index, label: `${label} (level ${level} slot)`, economy };
+        if (gain > 1e-9 && gain >= best.gain - 1e-9) {
+          const where = level === 0 ? "free cast, no slot" : `level ${level} slot`;
+          best = { gain, index, label: `${label}${quick ? " (quickened, " : " ("}${where})`, economy, quick };
+        }
       });
       // Nothing helps this round (its bonus action is spent, say) — a later round may still use a slot.
       if (best.index < 0) continue;
       extra[r] = best.gain;
-      picks.push({ round: r, label: best.label, gain: best.gain, economy: best.economy });
+      picks.push({
+        round: r,
+        label: best.label,
+        gain: best.gain,
+        economy: best.economy,
+        detail: best.quick ? "Quickened Spell (2 sorcery points): cast with the bonus action; the action itself goes to a cantrip or weapon attack — the turn's only other spell may be a cantrip" : undefined,
+      });
+      if (best.quick) quickened -= 1;
       remaining.splice(best.index, 1);
     }
     return { extra, picks, remaining };
@@ -388,8 +452,8 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
 }
 
 /** Damage in each of the next `FORECAST_ROUNDS` rounds: the standard routine plus that round's best resource spend. */
-function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, repeatable: number, hitChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): { values: number[]; picks: ExtraSchedule["picks"] } {
-  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, repeatable, hitChance, attacks, limited, reserveSlot, concentrating, bonus);
+function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, repeatable: number, hitChance: number, critChance: number, attacks: number, limited: LimitedRider[], reserveSlot: boolean, concentrating: boolean, bonus: BonusBudget): { values: number[]; picks: ExtraSchedule["picks"] } {
+  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, repeatable, hitChance, critChance, attacks, limited, reserveSlot, concentrating, bonus);
   return { values: perRound.map((extra) => standard + extra), picks };
 }
 
@@ -477,8 +541,14 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const split = attackSplit(c, mode);
     const bonusStrikes = best?.attack && routine && routine.attacks === split.action + split.bonus ? split.bonus : 0;
     const dropped: string[] = [];
+    // The Light-weapon off-hand attack: it rolls with the same advantage, and takes the bonus action unless the main weapon has Nick.
+    const offRoutine: AttackRoutine | null = best?.offhand && routine ? { ...best.offhand.routine, advantage: routine.advantage } : null;
+    const offDamage = offRoutine ? routineDamage(offRoutine, ctx.armorClass) : 0;
+    const offBonus = offRoutine !== null && best?.offhand?.economy === "bonus";
+    const bonusBlocked = bonusStrikes > 0 || offBonus;
+    const bonusUser = bonusStrikes > 0 ? `${best?.label} strikes` : `the off-hand ${best?.offhand?.attack.name} attack`;
     // What the riders are forecast from: an attack roll's hit and crit chances, or a saving-throw cantrip's chance to fail.
-    const core = routine && breakdown ? { attacks: routine.attacks, hit: breakdown.hitChance, crit: breakdown.critChance } : best && !routine ? { attacks: 1, hit: best.hitChance ?? 0.6, crit: 0 } : null;
+    const core = routine && breakdown ? { attacks: routine.attacks + (offRoutine ? 1 : 0), hit: breakdown.hitChance, crit: breakdown.critChance } : best && !routine ? { attacks: 1, hit: best.hitChance ?? 0.6, crit: 0 } : null;
     const effectCtx: EffectContext = { ...baseCtx, reckless: reckless && routine?.advantage === "advantage" };
 
     // Riders from the catalog: what each feature adds, forecast from hit and crit chances alone.
@@ -546,8 +616,8 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         if (value <= 0) continue;
         const economy = rule.economy ?? "free";
         // The bonus action is spent: a second bonus-action use (Hew's attack, casting Hex) would double-book it, so it is not counted.
-        if ((economy === "bonus" || rule.concentration) && bonusStrikes > 0) {
-          dropped.push(`${feature.name} needs a bonus action, and ${best?.label ?? "the weapon"} strikes already use it every round`);
+        if ((economy === "bonus" || rule.concentration) && bonusBlocked) {
+          dropped.push(`${feature.name} needs a bonus action, and ${bonusUser} already uses it every round`);
           continue;
         }
         const source: DamageSource = { label: feature.name, economy, detail, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value };
@@ -571,10 +641,10 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     if (forgoAdvantage) riders.push({ label: forgoAdvantage.match.feature.name, economy: "free", detail: forgoAdvantage.detail, hint: forgoAdvantage.match.rule.status === "modeled" ? forgoAdvantage.match.rule.hint : undefined, from: forgoAdvantage.match.feature.source, standard: forgoAdvantage.value, perRound: forgoAdvantage.value, opening: forgoAdvantage.value });
 
     const ridersTotal = riders.reduce((t, x) => t + x.standard, 0);
-    const sneak = breakdown && routine ? sneakExpected(c, best?.attack, breakdown.hitChance, routine.attacks) : 0;
-    const standard = attackDamage + sneak + ridersTotal;
+    const sneak = breakdown && routine ? sneakExpected(c, best?.attack, breakdown.hitChance, routine.attacks + (offRoutine ? 1 : 0)) : 0;
+    const standard = attackDamage + offDamage + sneak + ridersTotal;
 
-    return { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, ridersTotal, standard, advantageFrom, bonusStrikes, dropped };
+    return { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, ridersTotal, standard, advantageFrom, bonusStrikes, dropped, offDamage, offBonus, bonusBlocked };
   };
 
   // Compare the strongest few candidates on their full totals (a cantrip can beat a weapon until the weapon's riders are added), then redo the winner with the DM's overrides.
@@ -583,9 +653,9 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const trial = analyze(candidate, undefined);
     if (trial.standard > chosen.standard + 1e-9) chosen = trial;
   }
-  const { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, standard, advantageFrom, bonusStrikes, dropped } = analyze(chosen.best, setup?.attack);
+  const { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, standard, advantageFrom, bonusStrikes, dropped, offDamage, offBonus, bonusBlocked } = analyze(chosen.best, setup?.attack);
   for (const note of dropped) gaps.push(`Not counted — ${note}`);
-  const bonusBudget: BonusBudget = { everyRound: bonusStrikes > 0, castInRoundOne: concentrating };
+  const bonusBudget: BonusBudget = { everyRound: bonusBlocked, castInRoundOne: concentrating };
   const routineLabel = best?.label ?? "No attack";
 
   // Features that depend on where the enemies stand are never counted — say so rather than hide it.
@@ -599,11 +669,12 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     gaps.push(`Not counted — ${reason}: ${shown}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`);
   }
   const hitChance = core?.hit ?? 0.6;
+  const critChance = core?.crit ?? 0.05;
   const attacks = core?.attacks ?? 1;
 
-  const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating, bonusBudget);
+  const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, critChance, attacks, limited, reserveSlot, concentrating, bonusBudget);
   let currentSchedule = current.values;
-  const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, attacks, limited, reserveSlot, concentrating, bonusBudget).values;
+  const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, critChance, attacks, limited, reserveSlot, concentrating, bonusBudget).values;
 
   let opening = currentSchedule[0];
   let perRound = mean(currentSchedule.slice(0, len));
@@ -685,6 +756,17 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
         opening: perAttack * bonusStrikes,
       });
     }
+    if (best?.offhand && offDamage > 0) {
+      const off = best.offhand;
+      sources.push({
+        label: `${off.attack.name} off-hand ×1`,
+        economy: off.economy,
+        detail: `${off.economy === "action" ? `One extra attack with a different Light weapon as part of the Attack action (${best.label} has Nick)` : "One attack with a different Light weapon as a bonus action"}; ${off.style ? "the Two-Weapon Fighting style adds the ability modifier to its damage" : "no ability modifier on its damage (no Two-Weapon Fighting style)"}`,
+        standard: offDamage,
+        perRound: offDamage,
+        opening: offDamage,
+      });
+    }
     if (sneak > 1e-9) {
       sources.push({ label: "Sneak Attack", economy: "free", detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`, standard: sneak, perRound: sneak, opening: sneak });
     }
@@ -736,10 +818,11 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const roundPicks = current.picks.filter((p) => p.round === r);
     const replacing = roundPicks.find((p) => p.economy === "action" && p.label !== "Action Surge");
     if (replacing) action.push(replacing.label);
-    else if (best) action.push(routine ? `${routineLabel} ×${routine.attacks - bonusStrikes}` : routineLabel);
+    else if (best) action.push((routine ? `${routineLabel} ×${routine.attacks - bonusStrikes}` : routineLabel) + (best.offhand?.economy === "action" ? ` + ${best.offhand.attack.name} (Nick)` : ""));
     if (roundPicks.some((p) => p.label === "Action Surge")) action.push("Action Surge (an extra action)");
     // A round whose action went on a spell has no weapon hit to strike with.
     if (bonusStrikes > 0 && !replacing) bonusUsed.push(`${bonusStrikes > 1 ? "Flurry of Blows" : "Martial Arts"} ×${bonusStrikes}`);
+    if (offBonus && !replacing && best?.offhand) bonusUsed.push(`${best.offhand.attack.name} off-hand`);
     if (r === 0 && concentrating) bonusUsed.push(`Cast ${riders.find((x) => x.detail.includes("kept up by concentration"))?.label ?? "a concentration spell"}`);
     for (const p of roundPicks) {
       if (p.economy === "bonus") bonusUsed.push(p.label);

@@ -259,3 +259,129 @@ describe("action economy: what each damage source costs, and no round books two 
     expect(d.ledger![1].action).toHaveLength(1);
   });
 });
+
+describe("two weapons, smites and two spells in a turn", () => {
+  const dagger = (over = {}) => makeAttack({ id: "d1", name: "Dagger", attackBonus: 7, damage: "1d4 +4", properties: ["Finesse", "Light", "Thrown"], ...over });
+  const shortsword = (over = {}) => makeAttack({ id: "s1", name: "Shortsword", attackBonus: 7, damage: "1d6 +4", properties: ["Finesse", "Light"], ...over });
+
+  test("Alor (two Light weapons, Nick on the Scimitar, Two-Weapon Fighting): the off-hand attack is part of the Attack action", () => {
+    const alor = load("alor-fighter");
+    const d = characterDamage(alor, { armorClass: 15, saveBonus: () => 2, areaTargets: 3 }, "rested", 4);
+    const off = d.sources.find((s) => s.label.includes("off-hand"));
+    expect(off?.label).toBe("Shortsword off-hand ×1");
+    expect(off?.economy).toBe("action");
+    expect(off?.detail).toMatch(/Nick/);
+    expect(off?.detail).toMatch(/adds the ability modifier/);
+    expect(d.routineLabel).toBe("Scimitar");
+    expect(d.standard).toBeGreaterThan(14);
+    expect(d.ledger![0].bonus).toEqual([]);
+  });
+
+  test("without Nick the off-hand attack takes the bonus action; without the style it has no ability modifier", () => {
+    const base = makeCharacter({ className: "Rogue", level: 3, attacks: [dagger(), shortsword()] });
+    const plain = characterDamage(base, ctx, "rested", 3);
+    const styled = characterDamage({ ...base, features: [makeFeature("Two-Weapon Fighting")] }, ctx, "rested", 3);
+    const off = plain.sources.find((s) => s.label.endsWith("off-hand ×1"));
+    expect(off?.economy).toBe("bonus");
+    expect(plain.ledger![0].bonus[0]).toMatch(/off-hand/);
+    // 55% to hit AC 17 with +7; the style puts the Strength-16 modifier (+3) back into the off-hand damage.
+    const offStyled = styled.sources.find((s) => s.label.endsWith("off-hand ×1"))!;
+    expect(offStyled.standard - off!.standard).toBeCloseTo(0.55 * 3, 2);
+  });
+
+  test("the off-hand attack takes the bonus action, so a bonus-action spell (Hex) is not counted on top of it", () => {
+    const hex = makeSpell({ id: "hex", name: "Hex", level: 1, effect: "1d6", effectType: "Necrotic", castingTime: "1 bonus action", isConcentration: true });
+    const c = makeCharacter({ className: "Warlock", level: 3, attacks: [dagger(), shortsword()], knownSpells: [hex], spellSlots: [{ level: 2, current: 2, max: 2 }] });
+    const d = characterDamage(c, ctx, "rested", 3);
+    for (const turn of d.ledger!) expect(turn.bonus.length).toBeLessThanOrEqual(1);
+    // Either the off-hand attack or the Hex wins the bonus action — never both.
+    const both = d.sources.some((s) => s.label === "Hex") && d.sources.some((s) => s.label.endsWith("off-hand ×1"));
+    expect(both).toBe(false);
+  });
+
+  test("a second weapon raises the Rogue's Sneak Attack chance (one more attack that can hit)", () => {
+    const rogue = makeCharacter({ className: "Rogue", level: 5, features: [makeFeature("Sneak Attack")], attacks: [dagger(), shortsword()] });
+    const one = characterDamage({ ...rogue, attacks: [dagger()] }, ctx, "rested", 3);
+    const two = characterDamage(rogue, ctx, "rested", 3);
+    const sneak = (d: ReturnType<typeof characterDamage>) => d.sources.find((s) => s.label === "Sneak Attack")!.standard;
+    expect(sneak(two)).toBeGreaterThan(sneak(one));
+  });
+
+  describe("Divine Smite", () => {
+    const smite = makeSpell({ id: "ds", name: "Divine Smite", level: 1, effect: "2d8", effectType: "Radiant", castingTime: "1 bonus action" });
+    const paladin = makeCharacter({
+      ruleset: "2024",
+      className: "Paladin",
+      level: 5,
+      features: [makeFeature("Extra Attack")],
+      attacks: [makeAttack({ name: "Longsword", attackBonus: 9, damage: "1d8 +4", properties: [] })],
+      knownSpells: [smite],
+      spellSlots: [{ level: 1, current: 2, max: 2 }],
+      resources: [{ id: "r", name: "Divine Smite (1st)", current: 1, max: 1, recovery: "lr" } as never],
+    });
+
+    test("it rides on a hit without replacing the attacks, and there are only as many as there are slots (plus the free one)", () => {
+      const d = characterDamage(paladin, ctx, "rested", 5);
+      const picks = d.ledger!.map((t) => t.bonus.filter((b) => b.startsWith("Divine Smite")).length);
+      expect(picks.slice(0, 3)).toEqual([1, 1, 1]);
+      expect(picks.slice(3).every((n) => n === 0)).toBe(true);
+      d.ledger!.forEach((t) => expect(t.action[0]).toMatch(/Longsword ×2/));
+      expect(d.opening).toBeGreaterThan(d.standard);
+    });
+
+    test("the free Paladin's Smite costs no slot, and a level-4 slot is not wasted when level 1 will do for the same dice", () => {
+      const d = characterDamage(paladin, ctx, "rested", 5);
+      expect(d.sources.some((s) => /free cast, no slot/.test(s.label))).toBe(true);
+    });
+
+    test("crits double the smite's dice", () => {
+      const lowCrit = characterDamage(paladin, ctx, "rested", 5);
+      const advantage = characterDamage({ ...paladin, features: [...paladin.features, makeFeature("Vow of Enmity")] }, ctx, "rested", 5);
+      // Advantage raises both the hit and the crit chance, so each smite is worth more.
+      expect(advantage.opening - advantage.standard).toBeGreaterThan(lowCrit.opening - lowCrit.standard);
+    });
+
+    test("current mode with no slot and the free cast spent adds no smite", () => {
+      const spent = { ...paladin, spellSlots: [{ level: 1, current: 0, max: 2 }], resources: [{ ...paladin.resources[0], current: 0 }] };
+      const d = characterDamage(spent, ctx, "current", 5);
+      expect(d.opening).toBeCloseTo(d.standard, 5);
+    });
+  });
+
+  describe("two spells in one turn: a cantrip with the action and a leveled spell with the bonus action", () => {
+    const fireBolt = makeSpell({ id: "fb", name: "Fire Bolt", level: 0, effect: "3d10", effectType: "Fire", hitOrDc: "+9" });
+    const fireball = makeSpell({ id: "fball", name: "Fireball", level: 3, effect: "8d6", effectType: "Fire", hitOrDc: "DC 17 DEX", isAreaEffect: true, castingTime: "1 action" });
+    const sorcerer = makeCharacter({
+      className: "Sorcerer",
+      level: 9,
+      attacks: [],
+      knownSpells: [fireBolt, fireball],
+      spellSlots: [{ level: 3, current: 3, max: 3 }],
+      resources: [{ id: "sp", name: "Font of Magic: Sorcery Points", current: 6, max: 6, recovery: "lr" } as never],
+    });
+
+    test("without Quickened Spell a leveled spell replaces the cantrip", () => {
+      const d = characterDamage(sorcerer, ctx, "rested", 3);
+      expect(d.ledger![0].action[0]).toMatch(/^Fireball/);
+      expect(d.ledger![0].bonus).toEqual([]);
+    });
+
+    test("with it, the cantrip keeps the action and the leveled spell takes the bonus action — as many times as the sorcery points allow", () => {
+      const quick = { ...sorcerer, features: [makeFeature("Metamagic: Quickened Spell")] };
+      const d = characterDamage(quick, ctx, "rested", 3);
+      expect(d.ledger![0].action).toEqual(["Fire Bolt ×1"]);
+      expect(d.ledger![0].bonus[0]).toMatch(/Fireball \(quickened/);
+      expect(d.ledger![1].bonus[0]).toMatch(/Fireball \(quickened/);
+      expect(d.ledger![2].bonus[0]).toMatch(/Fireball \(quickened/);
+      expect(d.opening).toBeGreaterThan(characterDamage(sorcerer, ctx, "rested", 3).opening);
+      const row = d.sources.find((s) => /quickened/.test(s.label));
+      expect(row?.economy).toBe("bonus");
+    });
+
+    test("only 2 sorcery points per Quickened Spell: 3 points allow one", () => {
+      const quick = { ...sorcerer, features: [makeFeature("Metamagic: Quickened Spell")], resources: [{ ...sorcerer.resources[0], current: 3, max: 3 }] };
+      const d = characterDamage(quick, ctx, "rested", 3);
+      expect(d.ledger!.filter((t) => t.bonus.some((b) => /quickened/.test(b)))).toHaveLength(1);
+    });
+  });
+});

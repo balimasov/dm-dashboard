@@ -94,6 +94,8 @@ export const COMBAT_RULES: CombatRule[] = [
 
   // ---- Sorcerer
   { match: "Innate Sorcery", ruleset: "2024", status: "modeled", effect: { kind: "advantage", on: "spell-attack", when: { resource: /^Innate Sorcery/ } }, hint: "While Innate Sorcery is active you have advantage on the attack rolls of your Sorcerer spells." },
+  // Quickened Spell is applied by the spell scheduler itself (a leveled spell cast with the bonus action).
+  { match: /^(Metamagic: )?Quickened Spell$/, ruleset: "any", status: "ignored" },
   { match: /^(Metamagic.*|Sorcery Incarnate|Arcane Apotheosis|Elemental Affinity|Dragon Companion)$/, ruleset: "2024", status: "unmodeled", reason: "Metamagic, sorcery-point spending and spell-damage riders" },
   { match: /^(Font of Magic.*|Sorcerous Restoration|Dragon Wings|Draconic Resilience|Draconic Spells|Mist Walker.*|Howl)$/, ruleset: "2024", status: "ignored" },
 
