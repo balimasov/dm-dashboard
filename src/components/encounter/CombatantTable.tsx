@@ -12,6 +12,8 @@ import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
 
 export const TH = "px-2 pb-1.5 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap";
+/** The header of a text column: `TH` is right-aligned for numbers, and a second `text-left` class would lose to its `text-right`, so the left variant is its own string. */
+export const TH_LEFT = TH.replace("text-right", "text-left");
 export const TD = "px-2 py-1.5 text-right tabular-nums";
 
 function PartialData({ gaps }: { gaps: string[] }) {
@@ -96,7 +98,7 @@ export function AllyTable({
       <table className="w-full min-w-[640px] text-[13px]">
         <thead>
           <tr>
-            <th className={`${TH} text-left`}>
+            <th className={TH_LEFT}>
               <SelectAll label={label} checked={rows.length > 0 && counted.length === rows.length} indeterminate={counted.length > 0 && counted.length < rows.length} onChange={onToggleAll} />
             </th>
             {creatureColumns && <th className={TH}>CR</th>}
@@ -106,7 +108,7 @@ export function AllyTable({
             <th className={TH}><InfoLabel label={DMG_LABELS.standard.label} description={DMG_LABELS.standard.description} /></th>
             <th className={TH}><InfoLabel label={DMG_LABELS.perRound.label} description={DMG_LABELS.perRound.description} /></th>
             <th className={TH}><InfoLabel label={DMG_LABELS.opening.label} description={DMG_LABELS.opening.description} /></th>
-            <th className={`${TH} text-left`}>Resources</th>
+            <th className={TH_LEFT}>Resources</th>
             <th className="w-8" />
           </tr>
         </thead>
@@ -223,7 +225,7 @@ export function EnemyTable({
       <table className="w-full min-w-[760px] text-[13px]">
         <thead>
           <tr>
-            <th className={`${TH} text-left`}>
+            <th className={TH_LEFT}>
               <SelectAll label="Creature" checked={rows.length > 0 && counted.length === rows.length} indeterminate={counted.length > 0 && counted.length < rows.length} onChange={onToggleAll} />
             </th>
             <th className={TH}>Count</th>

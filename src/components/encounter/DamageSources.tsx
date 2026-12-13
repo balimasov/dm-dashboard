@@ -5,7 +5,7 @@ import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
 import { MUTED_LABEL_CLS } from "@/components/ui/typography";
 import { DMG_LABELS } from "./damageLabels";
 import { num } from "./format";
-import { TD, TH } from "./CombatantTable";
+import { TD, TH, TH_LEFT } from "./CombatantTable";
 
 const FIGURES = ["standard", "perRound", "opening"] as const;
 
@@ -67,7 +67,7 @@ export function DamageSources({ sources, count = 1, ledger }: { sources: DamageS
           <table className="w-full min-w-[520px] text-[13px]">
             <thead>
               <tr>
-                <th className={`${TH} text-left`}>Source</th>
+                <th className={TH_LEFT}>Source</th>
                 {FIGURES.map((f) => (
                   <th key={f} className={TH}>
                     {DMG_LABELS[f].label}
