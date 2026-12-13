@@ -141,7 +141,6 @@ function CalcLines({ terms }: { terms: DamageTerms }) {
  * be traced to the line that produced it.
  */
 export function DamageSources({ sources, character, creature }: { sources: DamageSource[]; character?: Character; creature?: Creature }) {
-  const total = (f: (typeof FIGURES)[number]) => sources.reduce((t, s) => t + s[f], 0);
   return (
     <div>
       {sources.length === 0 ? (
@@ -183,20 +182,9 @@ export function DamageSources({ sources, character, creature }: { sources: Damag
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              <tr className="border-t border-slate-700 font-semibold text-slate-100">
-                <td className="px-2 py-1.5 text-left">Total</td>
-                {FIGURES.map((f) => (
-                  <td key={f} className={TD}>
-                    {num(total(f), 1)}
-                  </td>
-                ))}
-              </tr>
-            </tfoot>
           </table>
         </div>
       )}
-      <p className={`mt-2 ${MUTED_LABEL_CLS}`}>Hit chances use the average AC of the other side; a natural 20 always hits, a natural 1 always misses.</p>
     </div>
   );
 }

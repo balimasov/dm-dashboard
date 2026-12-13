@@ -5,6 +5,7 @@ import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
 import { CR_OPTIONS } from "@/lib/encounter/xpBudget";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
 import { checkboxCls, inputCls } from "@/components/ui/Field";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
 import { NumberInput } from "@/components/NumberInput";
@@ -141,17 +142,15 @@ export function CombatantInspector({
       <div className="flex items-center gap-2.5">
         <Avatar src={row.avatarUrl} label={row.name} size="xs" />
         <div className="min-w-0">
-          <div className="truncate font-semibold text-slate-100">{row.name}</div>
+          <button type="button" onClick={onOpenCard} title="Open card" className="block max-w-full truncate rounded text-left font-semibold text-slate-100 hover:text-sky-300 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+            {row.name}
+          </button>
           {subtitle && <div className="truncate text-xs text-slate-500">{subtitle}</div>}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button type="button" onClick={onOpenCard} className="rounded-lg border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
-            Open card
-          </button>
-          <button type="button" onClick={onClose} className="rounded-lg border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
-            <span className="@3xl:hidden">← List</span>
-            <span className="hidden @3xl:inline">Close</span>
-          </button>
+        <div className="ml-auto shrink-0">
+          <IconButton onClick={onClose} aria-label="Close details">
+            ✕
+          </IconButton>
         </div>
       </div>
 

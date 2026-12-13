@@ -137,20 +137,12 @@ export function CombatantsView({
   const needle = query.trim().toLowerCase();
   const visible = (item: Item) => !needle || `${item.name} ${item.subtitle}`.toLowerCase().includes(needle);
   const selected = items.find((i) => i.id === selectedId);
-  const counted = items.filter((i) => i.included);
-  const sum = (pick: (i: Item) => number) => counted.reduce((t, i) => t + pick(i) * (i.count ?? 1), 0);
   const toggleAll = (group: CombatantTab, included: boolean) => (group === "enemy" ? onToggleAllEnemies(included) : onToggleAllAllies(group, included));
   const toggleOne = (item: Item, included: boolean) => (item.group === "enemy" ? onEnemy(item.id, { included }) : onAlly(item.id, { included }));
 
   return (
     <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[minmax(360px,420px)_minmax(0,1fr)] @3xl:items-start">
       <div className={`${DIM_ROW_CARD_CLS} p-3 ${selected ? "hidden @3xl:block" : ""}`}>
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Who fights</h4>
-          <span className="text-xs text-slate-500">
-            {calc.allies.filter((a) => a.kind === "character" && a.included).length} players · {calc.enemy.creatures} enemies
-          </span>
-        </div>
         <TextInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by name…" aria-label="Filter combatants" className="mb-2 w-full" />
         {GROUPS.map((group) => {
           const all = items.filter((i) => i.group === group.key);
@@ -204,12 +196,6 @@ export function CombatantsView({
           );
         })}
         {needle && items.every((i) => !visible(i)) && <p className="py-3 text-sm text-slate-600">Nobody matches “{query}”.</p>}
-        <div className="mt-2 flex justify-between border-t border-slate-700 pt-2 text-xs text-slate-400">
-          <span>Counted ({counted.reduce((t, i) => t + (i.count ?? 1), 0)})</span>
-          <span className="tabular-nums">
-            {num(sum((i) => i.hp))} HP · {num(sum((i) => i.perRound), 1)} dmg
-          </span>
-        </div>
       </div>
 
       <div className={`min-w-0 ${selected ? "" : "hidden @3xl:block"}`}>

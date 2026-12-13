@@ -64,7 +64,7 @@ export function FightBar({ draft, calc, onPatch }: { draft: Encounter; calc: Enc
           Duration <b className="tabular-nums text-slate-100">≈ {num(duration.estimatedRounds, 1)}</b> / {draft.targetRounds}
         </span>
         <span>
-          Party <b className="tabular-nums text-slate-100">{num(party.perRound)}</b> vs enemies <b className="tabular-nums text-slate-100">{num(enemy.perRound)}</b>
+          Party / enemy damage <b className="tabular-nums text-emerald-400">{num(party.perRound)}</b> / <b className="tabular-nums text-red-400">{num(enemy.perRound)}</b>
         </span>
       </div>
       {open && (
