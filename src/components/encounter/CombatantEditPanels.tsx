@@ -4,6 +4,7 @@ import { CR_OPTIONS } from "@/lib/encounter/xpBudget";
 import { Button } from "@/components/ui/Button";
 import { checkboxCls, inputCls } from "@/components/ui/Field";
 import { NumberInput } from "@/components/NumberInput";
+import type { CoverageReport } from "@/lib/encounter/coverage";
 import { DamageSources } from "./DamageSources";
 import { DprBreakdown } from "./DprBreakdown";
 
@@ -27,6 +28,21 @@ function Gaps({ gaps }: { gaps: string[] }) {
   );
 }
 
+
+/** How many of the sheet's features the engine understands — so a DM sees at a glance how complete the figure is. */
+function Coverage({ coverage }: { coverage: CoverageReport | undefined }) {
+  if (!coverage || coverage.total === 0) return null;
+  const understood = coverage.counted + coverage.ignored + coverage.noDamage + coverage.notCounted;
+  const pending = coverage.active.length + coverage.unknown.length;
+  return (
+    <p className="text-xs text-slate-500">
+      Abilities understood: {understood} of {coverage.total} ({coverage.counted} counted in the damage
+      {coverage.notCounted > 0 ? `, ${coverage.notCounted} known but not forecastable` : ""}
+      {pending > 0 ? `, ${pending} not classified yet` : ""}).
+      {coverage.unknown.length > 0 && ` Unclassified: ${coverage.unknown.slice(0, 5).join(", ")}${coverage.unknown.length > 5 ? ` and ${coverage.unknown.length - 5} more` : ""}.`}
+    </p>
+  );
+}
 
 /** Manual corrections for a character, NPC or companion: the per-round / opening figures at full resources, and the attack routine. */
 export function AllyEditPanel({
@@ -56,6 +72,7 @@ export function AllyEditPanel({
         )}
       </div>
       <Gaps gaps={row.gaps} />
+      <Coverage coverage={row.coverage} />
       <DamageSources sources={row.sources} ledger={row.ledger} character={row.character} creature={row.creature} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack: AttackRoutineOverride | undefined) => onChange({ attack })} />
     </div>

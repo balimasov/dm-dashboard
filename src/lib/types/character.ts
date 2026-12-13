@@ -118,6 +118,13 @@ export interface Feature {
    */
   group: "action" | "bonusAction" | "reaction" | "special" | "other";
   /**
+   * The damage D&D Beyond itself attaches to an action (`data.actions.*` carries `dice`, resolved for the character's level — Sneak Attack
+   * is already "10d6"), with its damage type and saving throw when it names them. It says how much, not when: whether the dice ride on a
+   * hit once per turn or are an attack of their own is told by the combat rules (`encounter/combatRules.ts`). Absent for a feature
+   * whose data has no dice.
+   */
+  damage?: { dice: string; type?: string; saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha" };
+  /**
    * Where this feature originates from, independent of `group` — mirrors the
    * section headers D&D Beyond's own Features & Traits tab uses (Species
    * Traits/Class Features/Feat Features/Background Feature), a different

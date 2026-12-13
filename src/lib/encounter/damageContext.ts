@@ -1,5 +1,6 @@
 import { AbilityScores } from "@/lib/types";
 import { AttackRoutine } from "./attackRoutine";
+import type { CoverageReport } from "./coverage";
 
 /**
  * What one side's attacks are swung against: the average of the *opposing*
@@ -113,4 +114,6 @@ export interface CombatantDamage {
   ledger?: TurnLedger[];
   /** Things the data could not express, shown as "partial data" so a DM knows to correct the figure by hand. */
   gaps: string[];
+  /** How much of the character's feature list the engine understands (characters only). */
+  coverage?: CoverageReport;
 }

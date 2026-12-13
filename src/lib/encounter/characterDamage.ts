@@ -2,6 +2,7 @@ import { Attack, AttackRoutineOverride, Character, EncounterAllySetup, Encounter
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
 import { ActionKind, CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
+import { featureCoverage } from "./coverage";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { sustainedSpell } from "./spellRules";
 import { consumableUses, ConsumableUse } from "./core/consumables";
@@ -772,6 +773,8 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   // An item that casts a spell (a scroll) deals damage the item list cannot express.
   const scrolls = c.inventory.filter((item) => item.type === "Scroll" && item.quantity > 0).map((item) => item.name);
   if (scrolls.length > 0) gaps.push(`Not counted — an item that casts a spell: ${scrolls.slice(0, 4).join(", ")}${scrolls.length > 4 ? ` and ${scrolls.length - 4} more` : ""}`);
+  const coverage = featureCoverage(c);
+  if (coverage.active.length > 0) gaps.push(`Not counted — active abilities with their own damage dice: ${coverage.active.slice(0, 4).join(", ")}${coverage.active.length > 4 ? ` and ${coverage.active.length - 4} more` : ""}`);
   const hitChance = core?.hit ?? 0.6;
   const critChance = core?.crit ?? 0.05;
   const attacks = core?.attacks ?? 1;
@@ -972,5 +975,6 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     ledger,
     damageTypes: [...types],
     gaps,
+    coverage,
   };
 }

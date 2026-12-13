@@ -208,6 +208,17 @@ export function computeFeatures(
     registerLevelScale(feat.definition?.id, feat.levelScale);
   }
 
+  /** The damage an `actions.*` entry carries: its dice string, and the damage type and save ability when D&D Beyond names them. */
+  const DDB_ABILITY_BY_ID: Record<number, "str" | "dex" | "con" | "int" | "wis" | "cha"> = { 1: "str", 2: "dex", 3: "con", 4: "int", 5: "wis", 6: "cha" };
+  const DDB_DAMAGE_TYPE_BY_ID: Record<number, string> = { 1: "bludgeoning", 2: "piercing", 3: "slashing", 4: "necrotic", 5: "acid", 6: "cold", 7: "fire", 8: "force", 9: "lightning", 10: "poison", 11: "psychic", 12: "radiant", 13: "thunder" };
+  function structuredDamage(action: RawDdbAny): Feature["damage"] | undefined {
+    const dice = action.dice?.diceString;
+    if (typeof dice !== "string" || !/\dd\d/.test(dice)) return undefined;
+    const type = DDB_DAMAGE_TYPE_BY_ID[action.damageTypeId as number];
+    const saveAbility = DDB_ABILITY_BY_ID[action.saveStatId as number];
+    return { dice, ...(type ? { type } : {}), ...(saveAbility ? { saveAbility } : {}) };
+  }
+
   function add(
     name: string | undefined,
     rawDescription: string | undefined,
@@ -222,6 +233,8 @@ export function computeFeatures(
       parentFeatureName?: string;
       /** Set only by the `actions.*` loop below, so `actionDedupeKeys` can record which names came from an action specifically (see that set's own doc comment). */
       isAction?: boolean;
+      /** The structured damage of an `actions.*` entry — see `Feature.damage`. */
+      damage?: Feature["damage"];
       /** Set only by the feats loop below, from `extractFeatKind` — see `Feature.featPrerequisite`'s own doc comment. */
       featPrerequisite?: string;
     }
@@ -287,6 +300,7 @@ export function computeFeatures(
       ...(charges ? { current: charges.current, max: charges.max, recovery: charges.recovery } : {}),
       ...(parentFeatureName ? { parentFeatureName } : {}),
       ...(extra?.featPrerequisite ? { featPrerequisite: extra.featPrerequisite } : {}),
+      ...(extra?.damage ? { damage: extra.damage } : {}),
     });
   }
 
@@ -331,7 +345,7 @@ export function computeFeatures(
         activationGroup(action.activation?.activationType),
         originType,
         charges,
-        { dice: action.dice, scaleValue: levelScaleById.get(action.componentId), parentFeatureName: parentInfo?.name, isAction: true }
+        { dice: action.dice, scaleValue: levelScaleById.get(action.componentId), parentFeatureName: parentInfo?.name, isAction: true, damage: structuredDamage(action) }
       );
     }
   }
