@@ -23,10 +23,15 @@ export const CONSUMABLE_DAMAGE: ConsumableRule[] = [
 ];
 
 export interface ConsumableUse {
-  item: InventoryItem;
+  /** What is spent: a carried item, or the class feature / trait that grants the use. */
+  item: { name: string };
   option: CombatOption;
-  /** How many times it can be used: the quantity carried. */
+  /** How many times it can be used: the quantity carried, or the uses the feature has. */
   uses: number;
+  /** Where the use comes from, when it is not an item (the feature's source). */
+  from?: string;
+  /** "carried" (an item, used up) or "feature" (a use that comes back on a rest). */
+  kind?: "item" | "feature";
 }
 
 /** The damaging consumables in the character's inventory, thrown as a ranged attack (Dexterity and proficiency). */

@@ -94,6 +94,7 @@ const featureSchema = z.object({
       dice: z.string().max(40),
       type: z.string().max(40).optional(),
       saveAbility: z.enum(["str", "dex", "con", "int", "wis", "cha"]).optional(),
+      dcAbility: z.enum(["str", "dex", "con", "int", "wis", "cha"]).optional(),
     })
     .optional(),
 });

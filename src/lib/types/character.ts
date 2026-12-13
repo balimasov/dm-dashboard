@@ -123,7 +123,7 @@ export interface Feature {
    * hit once per turn or are an attack of their own is told by the combat rules (`encounter/combatRules.ts`). Absent for a feature
    * whose data has no dice.
    */
-  damage?: { dice: string; type?: string; saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha" };
+  damage?: { dice: string; type?: string; saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha"; /** The ability whose modifier sets the save DC (8 + proficiency + it), when D&D Beyond names one. */ dcAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha" };
   /**
    * Where this feature originates from, independent of `group` — mirrors the
    * section headers D&D Beyond's own Features & Traits tab uses (Species

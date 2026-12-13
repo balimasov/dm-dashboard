@@ -1,4 +1,5 @@
 import type { Character, Feature } from "@/lib/types/character";
+import { isStandaloneAbility } from "./core/abilities";
 import { findRule, rulesetOf } from "./combatRules";
 
 /**
@@ -37,7 +38,8 @@ export function featureCoverage(c: Pick<Character, "ruleset" | "features">): Cov
     seen.add(key);
     report.total++;
     const rule = findRule(feature.name, ruleset, "feature");
-    if (rule) {
+    if (feature.damage && isStandaloneAbility(feature, ruleset)) report.counted++;
+    else if (rule) {
       if (rule.status === "modeled") report.counted++;
       else if (rule.status === "ignored") report.ignored++;
       else report.notCounted++;

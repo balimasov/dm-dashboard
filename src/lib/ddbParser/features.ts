@@ -216,7 +216,8 @@ export function computeFeatures(
     if (typeof dice !== "string" || !/\dd\d/.test(dice)) return undefined;
     const type = DDB_DAMAGE_TYPE_BY_ID[action.damageTypeId as number];
     const saveAbility = DDB_ABILITY_BY_ID[action.saveStatId as number];
-    return { dice, ...(type ? { type } : {}), ...(saveAbility ? { saveAbility } : {}) };
+    const dcAbility = DDB_ABILITY_BY_ID[action.abilityModifierStatId as number];
+    return { dice, ...(type ? { type } : {}), ...(saveAbility ? { saveAbility } : {}), ...(dcAbility ? { dcAbility } : {}) };
   }
 
   function add(

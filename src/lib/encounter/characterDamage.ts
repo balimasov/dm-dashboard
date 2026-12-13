@@ -6,6 +6,7 @@ import { featureCoverage } from "./coverage";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { sustainedSpell } from "./spellRules";
 import { consumableUses, ConsumableUse } from "./core/consumables";
+import { abilityUses } from "./core/abilities";
 import { optionCalc, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
 import { abilityModifier } from "@/lib/characterMath";
 import { LIGHT_WEAPON_MASTERY } from "@/lib/types";
@@ -303,7 +304,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   // The Paladin's free Divine Smite (once per Long Rest, no slot) is a "level 0" token only a smite can use.
   if (smite) for (let i = 0; i < (limitedUses(c, /^Divine Smite/i, mode) ?? 0); i++) allSlots.push(0);
   // Carried consumables (acid, alchemist's fire): one token per use, spent like a slot. A token below zero stands for `consumables[-token - 1]`.
-  const consumables = consumableUses(c);
+  const consumables = [...consumableUses(c), ...abilityUses(c, mode, rounds)];
   consumables.forEach((consumable, index) => {
     for (let i = 0; i < consumable.uses; i++) allSlots.push(-(index + 1));
   });
@@ -403,8 +404,8 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         gain: best.gain,
         economy: best.economy,
         ref: best.consumable ? best.consumable.option.ref : best.spell ? { kind: "spell", name: best.spell.name } : undefined,
-        calc: best.consumable ? { ...optionCalc(best.consumable.option, ctx), times: `one ${best.consumable.item.name.toLowerCase()} used — ${best.consumable.uses} carried` } : best.spell ? (isSmite ? smiteCalc(best.level) : spellCalc(best.spell, ctx, best.level)) : undefined,
-        note: best.consumable ? "A carried item, used up once thrown." : best.quick ? "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip." : best.economy === "action" ? "Replaces the basic attack, so the row shows only the gain over it." : best.economy === "bonus" ? "Added on top of the basic attack." : undefined,
+        calc: best.consumable ? { ...optionCalc(best.consumable.option, ctx), times: best.consumable.kind === "feature" ? `one use — ${best.consumable.uses} ${best.consumable.uses === 1 ? "use" : "uses"} available` : `one ${best.consumable.item.name.toLowerCase()} used — ${best.consumable.uses} carried` } : best.spell ? (isSmite ? smiteCalc(best.level) : spellCalc(best.spell, ctx, best.level)) : undefined,
+        note: best.consumable ? (best.consumable.kind === "feature" ? "An active ability, read from D&D Beyond's own dice." : "A carried item, used up once thrown.") : best.quick ? "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip." : best.economy === "action" ? "Replaces the basic attack, so the row shows only the gain over it." : best.economy === "bonus" ? "Added on top of the basic attack." : undefined,
         detail: best.quick ? "Quickened Spell (2 sorcery points): cast with the bonus action; the action itself goes to a cantrip or weapon attack — the turn's only other spell may be a cantrip" : undefined,
       });
       if (best.quick) quickened -= 1;
