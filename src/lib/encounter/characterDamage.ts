@@ -4,6 +4,7 @@ import { ActionKind, CombatantDamage, DamageCalc, DamageContext, DamageSource, F
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
 import { sustainedSpell } from "./spellRules";
+import { consumableUses, ConsumableUse } from "./core/consumables";
 import { optionCalc, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
 import { abilityModifier } from "@/lib/characterMath";
 import { LIGHT_WEAPON_MASTERY } from "@/lib/types";
@@ -300,6 +301,11 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   const pHitOnce = 1 - (1 - hitChance) ** attacks + (1 - (1 - critChance) ** attacks);
   // The Paladin's free Divine Smite (once per Long Rest, no slot) is a "level 0" token only a smite can use.
   if (smite) for (let i = 0; i < (limitedUses(c, /^Divine Smite/i, mode) ?? 0); i++) allSlots.push(0);
+  // Carried consumables (acid, alchemist's fire): one token per use, spent like a slot. A token below zero stands for `consumables[-token - 1]`.
+  const consumables = consumableUses(c);
+  consumables.forEach((consumable, index) => {
+    for (let i = 0; i < consumable.uses; i++) allSlots.push(-(index + 1));
+  });
   // Quickened Spell (2 sorcery points): a spell with a casting time of an action is cast with the bonus action, leaving the action for a cantrip or weapon.
   const quickenedCasts = c.features.some((f) => /^(Metamagic: )?Quickened Spell/i.test(f.name)) ? Math.floor((limitedUses(c, /Sorcery Points/i, mode) ?? 0) / 2) : 0;
   const smiteCalc = (level: number): DamageCalc => ({
@@ -317,9 +323,18 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     let quickened = quickenedCasts;
     for (let r = 0; r < rounds && remaining.length > 0; r++) {
       if (blocked.has(r)) continue;
-      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind, quick: false, spell: undefined as KnownSpell | undefined, level: 0 };
+      let best = { gain: 0, index: -1, label: "", economy: "action" as ActionKind, quick: false, spell: undefined as KnownSpell | undefined, level: 0, consumable: undefined as ConsumableUse | undefined };
       // `remaining` runs from the highest slot to the lowest, and a tie goes to the lower one: a smite maxes out at 5d8, so a 5th-level slot is not wasted on it.
       remaining.forEach((level, index) => {
+        // A carried item: its own option, on the action (replaces the attacks) or the bonus action (added to them).
+        if (level < 0) {
+          const consumable = consumables[-level - 1];
+          const kind = consumable.option.cost.kind;
+          if (kind === "bonus" && !bonusFree(r)) return;
+          const g = optionDamage(consumable.option, ctx) - (kind === "action" ? standard : 0);
+          if (g > 1e-9 && g >= best.gain - 1e-9) best = { gain: g, index, label: consumable.item.name, economy: kind, quick: false, spell: undefined, level, consumable };
+          return;
+        }
         let gain = 0;
         let label = "";
         let economy: ActionKind = "action";
@@ -374,7 +389,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         }
         if (gain > 1e-9 && gain >= best.gain - 1e-9) {
           const where = level === 0 ? "free cast, no slot" : `level ${level} slot`;
-          best = { gain, index, label: `${label}${quick ? " (quickened, " : " ("}${where})`, economy, quick, spell: chosen, level };
+          best = { gain, index, label: `${label}${quick ? " (quickened, " : " ("}${where})`, economy, quick, spell: chosen, level, consumable: undefined };
         }
       });
       // Nothing helps this round (its bonus action is spent, say) — a later round may still use a slot.
@@ -386,9 +401,9 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         label: best.label,
         gain: best.gain,
         economy: best.economy,
-        ref: best.spell ? { kind: "spell", name: best.spell.name } : undefined,
-        calc: best.spell ? (isSmite ? smiteCalc(best.level) : spellCalc(best.spell, ctx, best.level)) : undefined,
-        note: best.quick ? "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip." : best.economy === "action" ? "Replaces the basic attack, so the row shows only the gain over it." : best.economy === "bonus" ? "Added on top of the basic attack." : undefined,
+        ref: best.consumable ? best.consumable.option.ref : best.spell ? { kind: "spell", name: best.spell.name } : undefined,
+        calc: best.consumable ? { ...optionCalc(best.consumable.option, ctx), times: `one ${best.consumable.item.name.toLowerCase()} used — ${best.consumable.uses} carried` } : best.spell ? (isSmite ? smiteCalc(best.level) : spellCalc(best.spell, ctx, best.level)) : undefined,
+        note: best.consumable ? "A carried item, used up once thrown." : best.quick ? "Cast with the bonus action; the action itself goes to a cantrip or weapon attack, so the turn's only other spell is a cantrip." : best.economy === "action" ? "Replaces the basic attack, so the row shows only the gain over it." : best.economy === "bonus" ? "Added on top of the basic attack." : undefined,
         detail: best.quick ? "Quickened Spell (2 sorcery points): cast with the bonus action; the action itself goes to a cantrip or weapon attack — the turn's only other spell may be a cantrip" : undefined,
       });
       if (best.quick) quickened -= 1;
@@ -460,6 +475,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     for (let r = 0; r < rounds && pool.length > 0; r++) {
       let best = { gain: 0, index: -1, label: "", spell: undefined as KnownSpell | undefined, level: 0 };
       pool.forEach((level, index) => {
+        if (level < 0) return;
         for (const spell of reactionSpells) {
           if (spell.level > level) continue;
           const g = spellExpected(spell, ctx, level);
@@ -753,6 +769,9 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     const shown = names.slice(0, 4).join(", ");
     gaps.push(`Not counted — ${reason}: ${shown}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`);
   }
+  // An item that casts a spell (a scroll) deals damage the item list cannot express.
+  const scrolls = c.inventory.filter((item) => item.type === "Scroll" && item.quantity > 0).map((item) => item.name);
+  if (scrolls.length > 0) gaps.push(`Not counted — an item that casts a spell: ${scrolls.slice(0, 4).join(", ")}${scrolls.length > 4 ? ` and ${scrolls.length - 4} more` : ""}`);
   const hitChance = core?.hit ?? 0.6;
   const critChance = core?.crit ?? 0.05;
   const attacks = core?.attacks ?? 1;
@@ -930,7 +949,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       if (p.economy === "reaction") reaction.push(p.label);
     }
     if (riders.some((x) => x.economy === "bonus") && bonusUsed.length === 0) bonusUsed.push(`${riders.find((x) => x.economy === "bonus")!.label} (only on a crit)`);
-    return { action, bonus: bonusUsed, reaction, legendary: [], legendarySpent: 0 };
+    return { action, bonus: bonusUsed, reaction, legendary: [], legendarySpent: 0, lair: [] };
   });
 
   const types = new Set<string>();

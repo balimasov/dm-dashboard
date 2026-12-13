@@ -1,0 +1,17 @@
+/**
+ * Lair actions (5e, a creature fighting in its lair): one is taken each round on initiative count 20, and the same one cannot be taken
+ * two rounds in a row. With one option it can only be used every other round; with two or more the best two alternate. Returns what is
+ * taken in round `r` (0-based), as an index into `values` or `null` for a round with none.
+ */
+export function lairPick(values: number[], round: number): number | null {
+  if (values.length === 0) return null;
+  const order = values.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
+  if (order.length === 1) return round % 2 === 0 ? order[0].index : null;
+  return order[round % 2].index;
+}
+
+/** The damage of the lair action taken in round `r`. */
+export function lairValue(values: number[], round: number): number {
+  const pick = lairPick(values, round);
+  return pick === null ? 0 : values[pick];
+}

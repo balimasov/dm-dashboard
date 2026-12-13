@@ -34,7 +34,7 @@ export interface CombatOption {
   id: string;
   label: string;
   /** The sheet or stat-block entry this comes from, so its own hint can be shown. */
-  ref?: { kind: "weapon" | "spell" | "feature" | "trait"; name: string };
+  ref?: { kind: "weapon" | "spell" | "feature" | "trait" | "item"; name: string };
   cost: OptionCost;
   roll: OptionRoll;
   /** The damage of one hit (or one failed save, or one missile). */

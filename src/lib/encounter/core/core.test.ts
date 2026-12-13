@@ -144,3 +144,63 @@ describe("the rows of the table always add up to the figures — there is no man
     }
   });
 });
+
+describe("consumables: a carried item is spent like a slot, in the rounds it adds the most", () => {
+  const acid = (quantity: number) => ({ id: "acid", name: "Acid (vial)", rarity: "Common" as const, category: "Gear" as const, quantity, type: "Adventuring Gear" });
+  const fighter = (quantity: number) =>
+    makeCharacter({ className: "Wizard", level: 5, stats: { str: 8, dex: 14, con: 12, int: 18, wis: 10, cha: 10 }, attacks: [makeAttack({ name: "Dagger", attackBonus: 4, damage: "1d4 +2" })], inventory: [acid(quantity)] });
+
+  test("three vials are used in three rounds, then they are gone", () => {
+    const d = characterDamage(fighter(3), ctx, "rested", 6);
+    const used = d.ledger!.slice(0, 6).filter((t) => t.action[0]?.startsWith("Acid"));
+    expect(used.length).toBeGreaterThanOrEqual(3);
+    const row = d.sources.find((s) => s.label === "Acid (vial)")!;
+    expect(row.economy).toBe("action");
+    expect(row.ref).toEqual({ kind: "item", name: "Acid (vial)" });
+    expect(row.calc?.times).toMatch(/3 carried/);
+    expect(d.opening).toBeGreaterThan(d.standard);
+    expect(d.schedule[3]).toBeCloseTo(d.standard, 5);
+  });
+
+  test("no vials, no row; and a legal turn either way", () => {
+    expect(characterDamage(fighter(0), ctx, "rested", 4).sources.some((s) => s.label.startsWith("Acid"))).toBe(false);
+    expect(ledgerViolations(characterDamage(fighter(3), ctx, "rested", 4).ledger!, CHARACTER_ECONOMY)).toEqual([]);
+  });
+
+  test("a spell scroll is reported as not counted, not guessed", () => {
+    const c = makeCharacter({ inventory: [{ id: "s", name: "Spell Scroll (Fireball)", rarity: "Rare", category: "Gear", quantity: 1, type: "Scroll" }] });
+    expect(characterDamage(c, ctx, "rested", 3).gaps.join(" ")).toMatch(/an item that casts a spell: Spell Scroll \(Fireball\)/);
+  });
+});
+
+describe("lair actions: one a round, never the same one twice in a row", () => {
+  const intro = makeTrait({ name: "Lair Actions", group: "lair", description: "On initiative count 20, the dragon can take a lair action." });
+  const quake = makeTrait({ name: "Tremor", group: "lair", description: "Each creature must make a DC 15 Dexterity saving throw, taking 10 (3d6) bludgeoning damage on a failure.", save: { ability: "dex", dc: 15 }, aoe: { shape: "sphere", size: 20 } });
+  const fume = makeTrait({ name: "Fumes", group: "lair", description: "Each creature must make a DC 15 Constitution saving throw, taking 14 (4d6) poison damage on a failure.", save: { ability: "con", dc: 15 }, aoe: { shape: "sphere", size: 20 } });
+  const claw = makeTrait({ name: "Claw", attack: { attackType: "melee", attackBonus: 7, damage: [{ dice: "2d6 +4", damageType: "slashing" }] } });
+
+  test("outside the lair they add nothing; inside they add a row, a ledger entry and damage", () => {
+    const dragon = makeCreature({ traits: [claw, intro, quake, fume] });
+    const outside = creatureDamage(dragon, ctx);
+    const inside = creatureDamage(dragon, ctx, { inLair: true });
+    expect(outside.sources.some((s) => s.economy === "lair")).toBe(false);
+    expect(inside.sources.find((s) => s.economy === "lair")?.label).toBe("Lair actions");
+    expect(inside.opening).toBeGreaterThan(outside.opening);
+    expect(inside.perRound).toBeGreaterThan(outside.perRound);
+    expect(ledgerViolations(inside.ledger!, creatureEconomy(0, true))).toEqual([]);
+  });
+
+  test("with two options the best two alternate; with one it is used every other round", () => {
+    const two = creatureDamage(makeCreature({ traits: [claw, intro, quake, fume] }), ctx, { inLair: true });
+    expect(two.ledger![0].lair).toEqual(["Fumes"]);
+    expect(two.ledger![1].lair).toEqual(["Tremor"]);
+    expect(two.ledger![2].lair).toEqual(["Fumes"]);
+    const one = creatureDamage(makeCreature({ traits: [claw, intro, quake] }), ctx, { inLair: true });
+    expect(one.ledger!.map((t) => t.lair.length)).toEqual([1, 0, 1]);
+  });
+
+  test("a second lair action in a round would be reported", () => {
+    expect(ledgerViolations([{ ...emptyTurn(), lair: ["Tremor", "Fumes"] }], creatureEconomy(0, true))).toHaveLength(1);
+    expect(ledgerViolations([{ ...emptyTurn(), lair: ["Tremor"] }], creatureEconomy(0, false))).toHaveLength(1);
+  });
+});

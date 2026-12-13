@@ -2,6 +2,7 @@ import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, Creatur
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
 import { CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { emptyTurn } from "./core/economy";
+import { lairPick, lairValue } from "./core/plan";
 import { diceAverage } from "./dice";
 import { attackDamageOf, optionCalc, optionDamage, optionPerHit, saveSuccess } from "./core/options";
 import { bestLegendary, legendaryBudget, legendaryCost, multiattackCount, multiattackPlan, traitSaveOption } from "./core/extractCreature";
@@ -60,6 +61,8 @@ function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null
 export interface CreatureDamageOptions {
   /** A manual correction of the main attack routine. */
   attack?: AttackRoutineOverride;
+  /** The fight is in the creature's lair: it takes a lair action each round. */
+  inLair?: boolean;
   /** Multiplies every figure (an enemy's "damage ×" tweak); 1 when absent. */
   damageMultiplier?: number;
 }
@@ -158,11 +161,21 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const legendaryActions = legendaryBudget(creature.traits);
   const legendaryPlan = legendaryOptions.length > 0 ? bestLegendary(legendaryOptions, legendaryActions) : { damage: 0, used: [] };
   const legendary = legendaryPlan.damage;
-  let perRound = standard + legendary;
-  let opening = standard + legendary;
+  // Lair actions (only when the fight is in the lair): one a round, never the same one twice in a row — see `core/plan.ts`.
+  const lairOptions = options.inLair
+    ? creature.traits
+        .filter((t) => t.group === "lair")
+        .map((t) => ({ name: t.name, damage: t.attack ? routineDamage(attackRoutine(t.attack, 1).routine, ctx.armorClass) : (saveDamage(t, ctx)?.total ?? 0) }))
+        .filter((o) => o.damage > 0)
+    : [];
+  const lairValues = lairOptions.map((o) => o.damage);
+  const lairFirst = lairValue(lairValues, 0);
+  const lairSteady = (lairValue(lairValues, 1) + lairValue(lairValues, 2)) / 2;
+  let perRound = standard + legendary + lairSteady;
+  let opening = standard + legendary + lairFirst;
   if (limitedSave) {
     const gain = Math.max(0, limitedSave.total - standardBase);
-    opening = standard + gain + legendary;
+    opening = standard + gain + legendary + lairFirst;
     perRound += limitedSave.perRoundChance > 0 ? limitedSave.perRoundChance * gain : 0;
   }
 
@@ -235,6 +248,19 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     const spent = legendaryPlan.used.map((u) => `${u.name} ×${u.times}`).join(", ");
     sources.push({ label: "Legendary actions", ref: legendaryTrait ? { kind: "trait", name: legendaryTrait.name } : undefined, economy: "legendary", calc: { damage: spent, times: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, between other creatures' turns` }, detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
   }
+  if (lairOptions.length > 0) {
+    const lairTrait = creature.traits.find((t) => /^lair actions?/i.test(t.name));
+    sources.push({
+      label: "Lair actions",
+      ref: lairTrait ? { kind: "trait", name: lairTrait.name } : undefined,
+      economy: "lair",
+      calc: { damage: lairOptions.map((o) => `${o.name} ${Math.round(o.damage * 10) / 10}`).join(" / "), times: "one a round, on initiative count 20; never the same one two rounds in a row" },
+      detail: `One lair action each round on initiative count 20: ${lairOptions.map((o) => o.name).join(", ")}`,
+      standard: 0,
+      perRound: lairSteady,
+      opening: lairFirst,
+    });
+  }
   for (const reaction of reactionAttacks) {
     sources.push({ label: `Reaction · ${reaction.name}`, ref: { kind: "trait", name: reaction.name }, economy: "reaction", calc: { damage: "not counted", times: "one reaction per round" }, note: "A reaction needs a trigger (an opportunity attack, being hit...).", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
   }
@@ -248,6 +274,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     if (action !== "No attack") turn.action.push(action);
     if (bonusDamage > 0) turn.bonus.push(bonusName ?? "Bonus action");
     if (reactionAttacks[0]) turn.reaction.push(`${reactionAttacks[0].name} (not counted)`);
+    const lairTaken = lairPick(lairValues, r);
+    if (lairTaken !== null) turn.lair.push(lairOptions[lairTaken].name);
     for (const used of legendaryPlan.used) {
       turn.legendary.push(`${used.name} ×${used.times}`);
       turn.legendarySpent += used.times * legendaryCostOf(used.name);

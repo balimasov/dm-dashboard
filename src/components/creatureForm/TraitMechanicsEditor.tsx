@@ -24,6 +24,7 @@ const TRAIT_GROUPS: Array<{ value: NonNullable<CreatureTrait["group"]>; label: s
   { value: "bonusAction", label: "Bonus Action" },
   { value: "reaction", label: "Reaction" },
   { value: "legendary", label: "Legendary Action" },
+  { value: "lair", label: "Lair Action" },
 ];
 
 /**

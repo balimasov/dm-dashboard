@@ -48,6 +48,8 @@ export interface EncounterEnemySetup {
   acDelta: number;
   /** Multiplies every damage figure (1 = unchanged). */
   damageMultiplier: number;
+  /** The fight happens in the creature's lair, so it takes a lair action each round (on initiative count 20). */
+  inLair?: boolean;
   /** Changes the XP budget only — it deliberately does not strengthen the creature. XP comes from the new CR's table row, not from the stat block. */
   crOverride?: string;
   /** An alternative XP value for this fight (e.g. the creature in its lair); wins over both the stat block's XP and `crOverride`. */

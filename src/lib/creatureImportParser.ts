@@ -13,7 +13,7 @@ import { AddCreatureInput } from "@/hooks/useCreatures";
 import { CREATURE_IMPORT_FIELDS, CREATURE_STAT_KEYS } from "./creatureImportSchema";
 import { markdownToHtml } from "./journal";
 
-const TRAIT_GROUPS = new Set(["trait", "action", "bonusAction", "reaction", "legendary"]);
+const TRAIT_GROUPS = new Set(["trait", "action", "bonusAction", "reaction", "legendary", "lair"]);
 const CREATURE_CATEGORIES = new Set(["companion", "enemy", "npc"]);
 const ATTACK_TYPES = new Set(["melee", "ranged"]);
 const ATTACK_KINDS = new Set(["weapon", "spell"]);

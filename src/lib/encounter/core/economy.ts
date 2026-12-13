@@ -20,16 +20,18 @@ export interface EconomyProfile {
   reaction: number;
   /** Legendary actions per round (0 for a character). */
   legendary: number;
+  /** Lair actions per round: one, on initiative count 20, when the creature fights in its lair. */
+  lair: number;
 }
 
-export const CHARACTER_ECONOMY: EconomyProfile = { kind: "character", action: 1, bonus: 1, reaction: 1, legendary: 0 };
+export const CHARACTER_ECONOMY: EconomyProfile = { kind: "character", action: 1, bonus: 1, reaction: 1, legendary: 0, lair: 0 };
 
-export function creatureEconomy(legendaryBudget: number): EconomyProfile {
-  return { kind: "creature", action: 1, bonus: 1, reaction: 1, legendary: legendaryBudget };
+export function creatureEconomy(legendaryBudget: number, inLair = false): EconomyProfile {
+  return { kind: "creature", action: 1, bonus: 1, reaction: 1, legendary: legendaryBudget, lair: inLair ? 1 : 0 };
 }
 
 export function emptyTurn(): TurnLedger {
-  return { action: [], bonus: [], reaction: [], legendary: [], legendarySpent: 0 };
+  return { action: [], bonus: [], reaction: [], legendary: [], legendarySpent: 0, lair: [] };
 }
 
 /**
@@ -43,6 +45,7 @@ export function ledgerViolations(ledger: TurnLedger[], profile: EconomyProfile):
     if (turn.action.length > profile.action + (surge ? 1 : 0)) out.push(`Round ${r + 1}: ${turn.action.length} actions (${turn.action.join(" + ")})`);
     if (turn.bonus.length > profile.bonus) out.push(`Round ${r + 1}: ${turn.bonus.length} bonus actions (${turn.bonus.join(" + ")})`);
     if (turn.reaction.length > profile.reaction) out.push(`Round ${r + 1}: ${turn.reaction.length} reactions (${turn.reaction.join(" + ")})`);
+    if (turn.lair.length > profile.lair) out.push(`Round ${r + 1}: ${turn.lair.length} lair actions (${turn.lair.join(" + ")})`);
     if (turn.legendarySpent > profile.legendary) out.push(`Round ${r + 1}: ${turn.legendarySpent} legendary actions spent of ${profile.legendary}`);
   });
   return out;

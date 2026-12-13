@@ -32,6 +32,7 @@ export const GROUP_LABELS: Record<NonNullable<CreatureTrait["group"]>, string> =
   bonusAction: "Bonus Actions",
   reaction: "Reactions",
   legendary: "Legendary Actions",
+  lair: "Lair Actions",
 };
 export const GROUP_ORDER: Array<NonNullable<CreatureTrait["group"]>> = [
   "trait",
@@ -39,6 +40,7 @@ export const GROUP_ORDER: Array<NonNullable<CreatureTrait["group"]>> = [
   "bonusAction",
   "reaction",
   "legendary",
+  "lair",
 ];
 
 /** Same hover-hint shape as a character's `SkillPanel`, adapted for a skill parsed from a stat block's free-text Skills line instead of a structured `SkillProficiency`. */

@@ -5,6 +5,7 @@ import { AttackHintPanel } from "@/components/ui/AttackDisplay";
 import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
 import { FeatureHintPanel } from "@/components/ui/RecoveryBadge";
 import { CreatureAbilityHintPanel } from "@/components/CreatureAbilitiesPanel";
+import { ItemHintPanel } from "@/components/ui/ItemHintPanel";
 import { MetaBadge } from "@/components/ui/MetaBadge";
 import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
@@ -23,6 +24,7 @@ const ECONOMY: Record<ActionKind, { label: string; tone: keyof typeof CHIP_TONE_
   reaction: { label: "Reaction", tone: "rose", meaning: "Uses the reaction, which comes back at the start of the creature's own turn — one per round, on someone else's turn." },
   free: { label: "Free", tone: "neutral", meaning: "Costs nothing: it rides on an attack that is made anyway (a hit adds the damage)." },
   legendary: { label: "Legendary", tone: "cyan", meaning: "A legendary action, spent between other creatures' turns." },
+  lair: { label: "Lair", tone: "orange", meaning: "A lair action, taken on initiative count 20 when the creature fights in its lair. One per round, never the same one twice in a row." },
 };
 
 function EconomyBadge({ economy }: { economy: ActionKind }) {
@@ -41,7 +43,10 @@ function SourceName({ source, character, creature }: { source: DamageSource; cha
     if (trait) return <InfoTooltip panel={<CreatureAbilityHintPanel trait={trait} />}>{source.label}</InfoTooltip>;
   }
   if (character && ref) {
-    if (ref.kind === "weapon") {
+    if (ref.kind === "item") {
+      const item = character.inventory.find((i) => i.name === ref.name);
+      if (item) return <InfoTooltip panel={<ItemHintPanel name={item.name} rarity={item.rarity} weight={item.weight} cost={item.cost} description={item.description} />}>{source.label}</InfoTooltip>;
+    } else if (ref.kind === "weapon") {
       const attack = character.attacks.find((a) => a.name === ref.name);
       if (attack) return <InfoTooltip panel={<AttackHintPanel attack={attack} />}><span className={RARITY_COLOR[attack.rarity ?? "Common"]}>{source.label}</span></InfoTooltip>;
     } else if (ref.kind === "spell") {
@@ -61,6 +66,7 @@ function hasSheetHint(source: DamageSource, character?: Character, creature?: Cr
   if (creature && ref?.kind === "trait") return creature.traits.some((t) => t.name === ref.name);
   if (!character || !ref) return false;
   if (ref.kind === "trait") return false;
+  if (ref.kind === "item") return character.inventory.some((i) => i.name === ref.name);
   if (ref.kind === "weapon") return character.attacks.some((a) => a.name === ref.name);
   if (ref.kind === "spell") return character.knownSpells.some((sp) => sp.name === ref.name);
   return character.features.some((f) => f.name === ref.name);
@@ -92,7 +98,7 @@ function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
       <ul className={`space-y-0.5 ${MUTED_LABEL_CLS}`}>
         {rows.map((turn, r) => (
           <li key={r}>
-            <b className="font-semibold text-slate-300">Round {r + 1}</b> — Action: {turn.action.join(" + ") || "—"} · Bonus action: {turn.bonus.join(" + ") || "—"} · Reaction: {turn.reaction.join(" + ") || "—"}{turn.legendary.length > 0 && <> · Legendary ({turn.legendarySpent}): {turn.legendary.join(" + ")}</>}
+            <b className="font-semibold text-slate-300">Round {r + 1}</b> — Action: {turn.action.join(" + ") || "—"} · Bonus action: {turn.bonus.join(" + ") || "—"} · Reaction: {turn.reaction.join(" + ") || "—"}{turn.legendary.length > 0 && <> · Legendary ({turn.legendarySpent}): {turn.legendary.join(" + ")}</>}{turn.lair.length > 0 && <> · Lair: {turn.lair.join(" + ")}</>}
           </li>
         ))}
       </ul>

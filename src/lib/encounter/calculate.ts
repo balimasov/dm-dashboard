@@ -269,7 +269,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
 
   const enemies: EnemyRow[] = enemyCreatures.map((creature): EnemyRow => {
     const setup = enemySetupFor(encounter, creature.id);
-    const damage = creatureDamage(creature, allyContext, { attack: setup.attack, damageMultiplier: setup.damageMultiplier });
+    const damage = creatureDamage(creature, allyContext, { attack: setup.attack, damageMultiplier: setup.damageMultiplier, inLair: setup.inLair });
     const { cr, xp, source } = enemyXp(creature, setup.crOverride, setup.xpOverride);
     const baseCr = normalizeCr(creature.challengeRating);
     return {

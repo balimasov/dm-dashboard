@@ -90,7 +90,7 @@ export interface CreatureTrait {
    * Actions/Reactions/Legendary Actions) — absent (defaults to "trait" when
    * rendered) on anything saved before this field existed.
    */
-  group?: "trait" | "action" | "bonusAction" | "reaction" | "legendary";
+  group?: "trait" | "action" | "bonusAction" | "reaction" | "legendary" | "lair";
   /**
    * Free text covering both 5e's "(X/Day)" and "(Recharge 5-6)" parenthetical
    * conventions — deliberately one flexible string rather than a

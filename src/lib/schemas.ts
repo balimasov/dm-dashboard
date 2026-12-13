@@ -258,7 +258,7 @@ const creatureSpellcastingSchema = z.object({
 const creatureTraitSchema = z.object({
   name: z.string(),
   description: z.string().optional(),
-  group: z.enum(["trait", "action", "bonusAction", "reaction", "legendary"]).optional(),
+  group: z.enum(["trait", "action", "bonusAction", "reaction", "legendary", "lair"]).optional(),
   recharge: z.string().optional(),
   attack: creatureAttackSchema.optional(),
   save: creatureSaveSchema.optional(),
@@ -412,6 +412,7 @@ const encounterEnemySetupSchema = z.object({
   hpPercent: z.number().min(1).max(1000),
   acDelta: z.number().min(-30).max(30),
   damageMultiplier: z.number().min(0).max(10),
+  inLair: z.boolean().optional(),
   crOverride: z.string().max(10).optional(),
   xpOverride: z.number().int().min(0).max(1_000_000).optional(),
   attack: attackRoutineOverrideSchema.optional(),

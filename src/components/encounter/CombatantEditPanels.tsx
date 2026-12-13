@@ -2,7 +2,7 @@ import { AttackRoutineOverride, EncounterAllySetup, EncounterEnemySetup } from "
 import { AllyRow, EnemyRow } from "@/lib/encounter/calculate";
 import { CR_OPTIONS } from "@/lib/encounter/xpBudget";
 import { Button } from "@/components/ui/Button";
-import { inputCls } from "@/components/ui/Field";
+import { checkboxCls, inputCls } from "@/components/ui/Field";
 import { NumberInput } from "@/components/NumberInput";
 import { DamageSources } from "./DamageSources";
 import { DprBreakdown } from "./DprBreakdown";
@@ -105,6 +105,12 @@ export function EnemyEditPanel({
         <Labeled label="AC change">
           <NumberInput value={setup.acDelta} min={-30} max={30} className={`${inputCls} w-20`} onChange={(acDelta) => onChange({ acDelta })} />
         </Labeled>
+        {row.creature.traits.some((t) => t.group === "lair") && (
+          <label className="flex items-center gap-2 text-sm text-slate-300">
+            <input type="checkbox" className={checkboxCls} checked={Boolean(setup.inLair)} onChange={(e) => onChange({ inLair: e.target.checked })} />
+            Fights in its lair
+          </label>
+        )}
         <Labeled label="Damage %">
           <NumberInput value={Math.round(setup.damageMultiplier * 100)} min={0} max={1000} className={`${inputCls} w-20`} onChange={(percent) => onChange({ damageMultiplier: percent / 100 })} />
         </Labeled>

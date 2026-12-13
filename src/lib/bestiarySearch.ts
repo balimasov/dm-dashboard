@@ -241,6 +241,7 @@ function mapTraitsAndActions(m: Record<string, unknown>): CreatureTrait[] {
     BONUS_ACTION: "bonusAction",
     REACTION: "reaction",
     LEGENDARY_ACTION: "legendary",
+    LAIR_ACTION: "lair",
   };
   const actionsRaw = Array.isArray(m.actions) ? m.actions : [];
   const buckets: Partial<Record<string, Array<Record<string, unknown>>>> = {};

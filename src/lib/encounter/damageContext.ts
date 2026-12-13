@@ -37,7 +37,7 @@ export interface DamageCalc {
 }
 
 /** What a source of damage uses up in a turn — see `DamageSource.economy`. */
-export type ActionKind = "action" | "bonus" | "reaction" | "free" | "legendary";
+export type ActionKind = "action" | "bonus" | "reaction" | "free" | "legendary" | "lair";
 
 /** What one round of a character spends, by name — so a DM can see at a glance that no round books two bonus actions. */
 export interface TurnLedger {
@@ -47,6 +47,8 @@ export interface TurnLedger {
   /** A creature's legendary actions used this round, and how many of its pool they cost. */
   legendary: string[];
   legendarySpent: number;
+  /** The lair action taken on initiative count 20 (a creature fighting in its lair). */
+  lair: string[];
 }
 
 /**
@@ -57,7 +59,7 @@ export interface TurnLedger {
 export interface DamageSource {
   label: string;
   /** The sheet entry this row comes from, so the table can show the app's own hint for it: a weapon's, a spell's or a feature's on a character, or an action/trait of a creature's stat block. */
-  ref?: { kind: "weapon" | "spell" | "feature" | "trait"; name: string };
+  ref?: { kind: "weapon" | "spell" | "feature" | "trait" | "item"; name: string };
   /** How the number is reached, always in the same three parts — see `DamageCalc`. */
   calc?: DamageCalc;
   /** One extra sentence a DM needs beside the numbers (what costs the bonus action, why a use is skipped…). */
