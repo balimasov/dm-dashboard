@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEncounters } from "@/hooks/useEncounters";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { AllyKind, calculateEncounter } from "@/lib/encounter/calculate";
@@ -59,13 +59,18 @@ export function EncounterBuilderPanel({
   onClose: () => void;
 }) {
   const { encounters, loadError, addEncounter, updateEncounter, duplicateEncounter, removeEncounter } = useEncounters(campaignId);
+  // The open encounter's local draft; `null` shows the list. Every change is written to the server on its own (see `persist`).
   const [draft, setDraft] = useState<Encounter | null>(null);
-  const [savedJson, setSavedJson] = useState("");
+  const draftRef = useRef<Encounter | null>(null);
+  /** `serialize` of what the server last accepted, per encounter, so only a real change is written. */
+  const savedRef = useRef<Record<string, string>>({});
+  const writingRef = useRef(false);
+  const queuedRef = useRef<Encounter | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("combatants");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [closedBlocks, setClosedBlocks] = useState<Record<string, boolean>>({});
   const [renaming, setRenaming] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The card opened from a row. Looked up live from the dashboard's own lists on every render, so edits made inside
   // the card (HP, stat block...) flow straight back into the numbers here.
@@ -73,31 +78,58 @@ export function EncounterBuilderPanel({
   const viewedCharacter = viewing?.kind === "character" ? characters.find((c) => c.id === viewing.id) : undefined;
   const viewedCreature = viewing?.kind === "creature" ? creatures.find((c) => c.id === viewing.id) : undefined;
 
-  const dirty = draft !== null && serialize(draft) !== savedJson;
+  useEffect(() => {
+    draftRef.current = draft;
+  });
+
+  /**
+   * Writes the open encounter if it differs from what the server has — called a moment after the last change, and at once when the DM
+   * leaves it (back to the list, another encounter, closing the window). One write at a time: a change made while one is in flight is
+   * queued and written when it finishes, so an older draft never lands on top of a newer one.
+   */
+  const persist = useCallback(async (): Promise<void> => {
+    if (writingRef.current) {
+      queuedRef.current = draftRef.current ?? queuedRef.current;
+      return;
+    }
+    writingRef.current = true;
+    setSaveError(null);
+    try {
+      let d = draftRef.current ?? queuedRef.current;
+      queuedRef.current = null;
+      while (d && serialize(d) !== savedRef.current[d.id]) {
+        await updateEncounter(d.id, { name: d.name, targetRounds: d.targetRounds, resourceMode: d.resourceMode, countAllies: d.countAllies, allies: d.allies, enemies: d.enemies });
+        savedRef.current[d.id] = serialize(d);
+        d = queuedRef.current ?? draftRef.current;
+        queuedRef.current = null;
+      }
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Couldn't save the encounter.");
+    } finally {
+      writingRef.current = false;
+    }
+  }, [updateEncounter]);
+
+  useEffect(() => {
+    if (!draft || serialize(draft) === savedRef.current[draft.id]) return;
+    const timer = setTimeout(() => void persist(), 600);
+    return () => clearTimeout(timer);
+  }, [draft, persist]);
 
   const guardedClose = useCallback(() => {
-    if (dirty && !window.confirm("Discard unsaved changes to this encounter?")) return;
+    void persist();
     onClose();
-  }, [dirty, onClose]);
+  }, [persist, onClose]);
   useEscapeToClose(guardedClose);
 
   const load = useCallback((encounter: Encounter) => {
     setDraft(structuredClone(encounter));
-    setSavedJson(serialize(encounter));
+    savedRef.current[encounter.id] = serialize(encounter);
+    setSaveError(null);
     setSelectedId(null);
     setRenaming(false);
     setError(null);
   }, []);
-
-  // The first encounter opens by itself once the list arrives — derived during render (guarded by `autoOpened`, so it runs once)
-  // rather than from an effect, the same pattern `useFitCount` uses.
-  const [autoOpened, setAutoOpened] = useState(false);
-  if (!autoOpened && encounters) {
-    setAutoOpened(true);
-    if (encounters.length > 0) load(encounters[0]);
-  }
-
-  const confirmDiscard = () => !dirty || window.confirm("Discard unsaved changes to this encounter?");
 
   const run = useCallback(async (action: () => Promise<void>) => {
     setError(null);
@@ -140,46 +172,23 @@ export function EncounterBuilderPanel({
 
   function openEncounter(id: string) {
     const target = encounters?.find((e) => e.id === id);
-    if (!target || target.id === draft?.id || !confirmDiscard()) return;
-    load(target);
+    if (target) load(target);
   }
 
-  const save = () =>
-    run(async () => {
-      if (!draft) return;
-      setSaving(true);
-      try {
-        const saved = await updateEncounter(draft.id, { name: draft.name, targetRounds: draft.targetRounds, resourceMode: draft.resourceMode, countAllies: draft.countAllies, allies: draft.allies, enemies: draft.enemies });
-        setSavedJson(serialize(saved));
-      } finally {
-        setSaving(false);
-      }
-    });
+  /** Back to the list: whatever changed is written first, the list then shows the saved figures. */
+  function backToList() {
+    void persist();
+    setDraft(null);
+  }
 
-  const create = () =>
-    run(async () => {
-      if (!confirmDiscard()) return;
-      load(await addEncounter());
-    });
+  const create = () => run(async () => load(await addEncounter()));
 
-  const duplicate = (id: string) =>
-    run(async () => {
-      if (!confirmDiscard()) return;
-      load(await duplicateEncounter(id));
-    });
+  const duplicate = (id: string) => run(async () => void (await duplicateEncounter(id)));
 
   const remove = (encounter: Encounter) =>
     run(async () => {
       if (!window.confirm(`Remove "${encounter.name}"? This can't be undone.`)) return;
       await removeEncounter(encounter.id);
-      if (draft?.id === encounter.id) {
-        const next = (encounters ?? []).find((e) => e.id !== encounter.id);
-        if (next) load(next);
-        else {
-          setDraft(null);
-          setSavedJson("");
-        }
-      }
     });
 
   // A click on a damage bar opens that combatant in the Combatants section — the row has to have rendered first before it can scroll into view.
@@ -204,18 +213,26 @@ export function EncounterBuilderPanel({
       initialWidth={960}
       initialHeight={760}
       title={
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           <span aria-hidden="true">⚔️</span>
-          Encounter Builder
+          {draft ? (
+            <>
+              <button type="button" onClick={backToList} title="Back to encounters" className="shrink-0 rounded hover:text-sky-300 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+                Encounter Builder
+              </button>
+              <span aria-hidden="true" className="text-slate-600">›</span>
+              <span className="truncate font-medium text-slate-400">{draft.name}</span>
+            </>
+          ) : (
+            "Encounter Builder"
+          )}
         </span>
       }
     >
       <div className="@container flex flex-col gap-4">
         {loadError && <p className={INLINE_ERROR_CLS}>{loadError}</p>}
         {encounters === null && !loadError && <p className={EMPTY_STATE_CLS}>Loading encounters…</p>}
-        {encounters && (
-          <EncountersList encounters={encounters} summaries={summaries} openId={draft?.id ?? null} onOpen={openEncounter} onNew={create} onDuplicate={duplicate} onRemove={remove} />
-        )}
+        {encounters && !draft && <EncountersList encounters={encounters} summaries={summaries} onOpen={openEncounter} onNew={create} onDuplicate={duplicate} onRemove={remove} />}
         {error && <p className={INLINE_ERROR_CLS}>{error}</p>}
 
         {draft && calc && (
@@ -251,9 +268,14 @@ export function EncounterBuilderPanel({
                   </>
                 )}
               </div>
-              <Button onClick={save} disabled={!dirty || saving}>
-                {saving ? "Saving…" : "Save encounter"}
-              </Button>
+              {saveError && (
+                <span className="flex items-center gap-2">
+                  <span className={INLINE_ERROR_CLS}>Couldn&apos;t save: {saveError}</span>
+                  <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => void persist()}>
+                    Retry
+                  </Button>
+                </span>
+              )}
             </div>
 
             <FightBar draft={draft} calc={calc} onPatch={patch} />

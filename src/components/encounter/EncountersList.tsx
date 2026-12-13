@@ -9,7 +9,7 @@ import { RATING_TEXT_CLS } from "./DifficultyBlock";
 import { num } from "./format";
 
 /**
- * The campaign's saved encounters, shaped like the campaigns list: the title
+ * The campaign's encounters — the first screen of the Encounter Builder — shaped like the campaigns list: the title
  * opens the encounter, a kebab holds Duplicate and Remove. The figures on a
  * row come from the *saved* setup recalculated against the live sheets, so
  * they only change when the encounter is saved (or a character changes).
@@ -17,7 +17,6 @@ import { num } from "./format";
 export function EncountersList({
   encounters,
   summaries,
-  openId,
   onOpen,
   onNew,
   onDuplicate,
@@ -25,7 +24,6 @@ export function EncountersList({
 }: {
   encounters: Encounter[];
   summaries: Record<string, EncounterCalculation>;
-  openId: string | null;
   onOpen: (id: string) => void;
   onNew: () => void;
   onDuplicate: (id: string) => void;
@@ -34,20 +32,29 @@ export function EncountersList({
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Encounters in this campaign</h3>
-        <Button variant="outline" className="shrink-0 whitespace-nowrap px-3 py-1.5 text-sm" onClick={onNew}>
-          + New encounter
-        </Button>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Your encounters ({encounters.length})</h3>
+        {encounters.length > 0 && (
+          <Button variant="outline" className="shrink-0 whitespace-nowrap px-3 py-1.5 text-sm" onClick={onNew}>
+            + New encounter
+          </Button>
+        )}
       </div>
       {encounters.length === 0 ? (
-        <p className={MUTED_BODY_CLS}>No encounters yet. Create one to start balancing a fight.</p>
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-800 px-4 py-10 text-center">
+          <div>
+            <p className="font-semibold text-slate-200">No encounters yet</p>
+            <p className={MUTED_BODY_CLS}>Create one to start balancing a fight.</p>
+          </div>
+          <Button variant="outline" className="whitespace-nowrap px-3 py-1.5 text-sm" onClick={onNew}>
+            + New encounter
+          </Button>
+        </div>
       ) : (
         <ul className="space-y-2">
           {encounters.map((encounter) => {
             const calc = summaries[encounter.id];
-            const selected = encounter.id === openId;
             return (
-              <li key={encounter.id} className={`relative flex items-center gap-3 ${ROW_CARD_CLS} px-4 py-3 transition-colors hover:border-slate-700 hover:bg-slate-900 ${selected ? "!border-sky-600" : ""}`}>
+              <li key={encounter.id} className={`relative flex items-center gap-3 ${ROW_CARD_CLS} px-4 py-3 transition-colors hover:border-slate-700 hover:bg-slate-900`}>
                 <div className="min-w-0 flex-1">
                   <button type="button" onClick={() => onOpen(encounter.id)} className={`line-clamp-2 break-words text-left after:absolute after:inset-0 ${LIST_ROW_TITLE_CLS}`}>
                     {encounter.name}
