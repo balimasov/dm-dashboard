@@ -27,7 +27,7 @@ import {
   CreatureSearchHit,
   CreatureTemplate,
 } from "@/lib/types";
-import { creatureInfoLine } from "@/lib/format";
+import { creatureInfoLine, creatureRatingLine } from "@/lib/format";
 import { emptyCreatureFormValue } from "@/components/CreatureFormFields";
 import { formValueToAddCreatureInput, templateToFormValue } from "@/lib/creatureForm";
 import { buildCreatureImportTemplate } from "@/lib/creatureImportTemplate";
@@ -711,7 +711,7 @@ function CreatureRow({
           {infoLine}
         </p>
       )}
-      {creature.challengeRating && <p className={CARD_META_CLS}>CR {creature.challengeRating}</p>}
+      {creatureRatingLine(creature) && <p className={CARD_META_CLS}>{creatureRatingLine(creature)}</p>}
       {creature.source && (
         <p title={creature.source} className="truncate text-xs text-slate-600">
           {creature.source}

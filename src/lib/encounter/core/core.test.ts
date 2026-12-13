@@ -290,3 +290,13 @@ describe("explanations behind the damage figures", () => {
     expect(row.standard).toBe(0);
   });
 });
+
+import { creatureRatingLine } from "@/lib/format";
+describe("creatureRatingLine", () => {
+  test("CR then XP, each only when the stat block has it", () => {
+    expect(creatureRatingLine({ challengeRating: "7", experiencePoints: 2900 })).toBe("CR 7 · 2,900 XP");
+    expect(creatureRatingLine({ challengeRating: "1/4", experiencePoints: undefined })).toBe("CR 1/4");
+    expect(creatureRatingLine({ challengeRating: undefined, experiencePoints: 450 })).toBe("450 XP");
+    expect(creatureRatingLine({ challengeRating: undefined, experiencePoints: undefined })).toBe("");
+  });
+});

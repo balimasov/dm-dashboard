@@ -15,6 +15,7 @@ export function CharacterHeader({
   onClick,
   dragHandleProps,
   className,
+  compact = false,
 }: {
   character: Character;
   onClick?: () => void;
@@ -29,6 +30,8 @@ export function CharacterHeader({
    * (set by the caller on the outer card, not here).
    */
   dragHandleProps?: Record<string, unknown>;
+  /** A smaller avatar — for a panel that is short on room (the Encounter Builder's inspector). The three text lines are the same. */
+  compact?: boolean;
   /** Appended to the header's own wrapper — `CharacterCard` uses it to put the header in the first grid row. */
   className?: string;
 }) {
@@ -41,7 +44,7 @@ export function CharacterHeader({
             (no `onClick` means `ClickableCardHeader` renders a plain `div`,
             not a `button`) — see `Avatar`'s own doc comment for why a
             zoomable avatar can't be nested inside the card's header button. */}
-        <CharacterAvatar character={c} size="md" zoomable={!onClick} />
+        <CharacterAvatar character={c} size={compact ? "sm" : "md"} zoomable={!onClick} />
         {/* Same "unmissable at a glance across a full roster" reasoning as
             the status rail's own badges is why this lives on the avatar
             itself rather than only in the toolbar pill below: a DM

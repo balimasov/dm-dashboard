@@ -26,6 +26,17 @@ export function creatureInfoLine(creature: Pick<Creature, "size" | "creatureType
 }
 
 /**
+ * The rating line under a creature's name: "CR 7 · 2,900 XP" — the XP only when the stat block has it, and either part alone when the other is
+ * missing. Shared by the dashboard card, the details modal, the roster and the Encounter Builder's inspector, so they never disagree.
+ */
+export function creatureRatingLine(creature: Pick<Creature, "challengeRating" | "experiencePoints">): string {
+  const parts: string[] = [];
+  if (creature.challengeRating != null && creature.challengeRating !== "") parts.push(`CR ${creature.challengeRating}`);
+  if (creature.experiencePoints != null) parts.push(`${creature.experiencePoints.toLocaleString("en-US")} XP`);
+  return parts.join(" · ");
+}
+
+/**
  * Formats an ISO timestamp using the viewer's own local timezone (not the
  * server's) — this app is used from wherever the DM happens to be, so the
  * displayed time has to track the browser's real zone rather than a fixed

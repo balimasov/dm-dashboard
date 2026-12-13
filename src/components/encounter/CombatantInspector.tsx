@@ -2,7 +2,8 @@ import { Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types"
 import { AllyRow, EnemyRow } from "@/lib/encounter/calculate";
 import { allySetupFor, enemySetupFor } from "@/lib/encounter/encounterDefaults";
 import { CR_OPTIONS } from "@/lib/encounter/xpBudget";
-import { Avatar } from "@/components/Avatar";
+import { CharacterHeader } from "@/components/CharacterHeader";
+import { CreatureHeader } from "@/components/CreatureHeader";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { checkboxCls, inputCls } from "@/components/ui/Field";
@@ -126,22 +127,16 @@ export function CombatantInspector({
   const allySetup = enemy ? undefined : allySetupFor(draft, row.id);
   const enemySetup = enemy ? enemySetupFor(draft, row.id) : undefined;
   const changed = enemy ? row.modified : row.overridden;
-  const subtitle = enemy ? undefined : row.subtitle;
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2.5">
-        <Avatar src={row.avatarUrl} label={row.name} size="xs" />
-        <div className="min-w-0">
-          <button type="button" onClick={onOpenCard} title="Open card" className="block max-w-full truncate rounded text-left font-semibold text-slate-100 hover:text-sky-300 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
-            {row.name}
-          </button>
-          {subtitle && <div className="truncate text-xs text-slate-500">{subtitle}</div>}
+      <div className="flex items-start gap-2">
+        {/* The same header as the dashboard card and the details modal; clicking it opens the card. Only the avatar is smaller. */}
+        <div className="min-w-0 flex-1 pl-2 pt-2">
+          {enemy || row.creature ? <CreatureHeader creature={(row.creature)!} compact onClick={onOpenCard} /> : <CharacterHeader character={row.character!} compact onClick={onOpenCard} />}
         </div>
-        <div className="ml-auto shrink-0">
-          <IconButton onClick={onClose} aria-label="Close details">
-            ✕
-          </IconButton>
-        </div>
+        <IconButton onClick={onClose} aria-label="Close details">
+          ✕
+        </IconButton>
       </div>
 
       <Block title="Damage sources">
