@@ -91,7 +91,7 @@ function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
       <ul className={`space-y-0.5 ${MUTED_LABEL_CLS}`}>
         {rows.map((turn, r) => (
           <li key={r}>
-            <b className="font-semibold text-slate-300">Round {r + 1}</b> — Action: {turn.action.join(" + ") || "—"} · Bonus action: {turn.bonus.join(" + ") || "—"} · Reaction: {turn.reaction.join(" + ") || "—"}
+            <b className="font-semibold text-slate-300">Round {r + 1}</b> — Action: {turn.action.join(" + ") || "—"} · Bonus action: {turn.bonus.join(" + ") || "—"} · Reaction: {turn.reaction.join(" + ") || "—"}{turn.legendary.length > 0 && <> · Legendary ({turn.legendarySpent}): {turn.legendary.join(" + ")}</>}
           </li>
         ))}
       </ul>

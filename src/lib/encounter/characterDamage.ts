@@ -1,9 +1,10 @@
-import { AbilityScores, Attack, AttackRoutineOverride, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
+import { Attack, AttackRoutineOverride, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
 import { ActionKind, CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
 import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
 import { EffectContext, MatchedRule, conditionHolds, findRule, formulaValue, isMeleeStrength, limitedUses, matchRules, quantityAverage, quantityText, rulesetOf } from "./combatRules";
-import { multiHit, sustainedSpell, upcastDice } from "./spellRules";
+import { sustainedSpell } from "./spellRules";
+import { optionCalc, optionDamage, parseHitOrDc, saveSuccess, spellOption } from "./core/options";
 import { abilityModifier } from "@/lib/characterMath";
 import { LIGHT_WEAPON_MASTERY } from "@/lib/types";
 
@@ -22,21 +23,7 @@ function breakdownHit(routine: AttackRoutine, ctx: DamageContext): number {
   return routineBreakdown(routine, ctx.armorClass).hitChance;
 }
 
-type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
-
-/** `KnownSpell.hitOrDc` is text: "+8" for a spell attack, "DC 16 DEX" for a save, absent for neither. */
-export function parseHitOrDc(text: string | undefined): HitOrDc | null {
-  if (!text) return null;
-  const attack = text.match(/^\s*\+(\d+)/);
-  if (attack) return { kind: "attack", bonus: Number(attack[1]) };
-  const save = text.match(/^\s*DC\s*(\d+)\s*(STR|DEX|CON|INT|WIS|CHA)/i);
-  if (save) return { kind: "save", dc: Number(save[1]), ability: save[2].toLowerCase() as keyof AbilityScores };
-  return null;
-}
-
-function pSucceed(ctx: DamageContext, ability: keyof AbilityScores, dc: number): number {
-  return Math.min(1, Math.max(0, (21 + ctx.saveBonus(ability) - dc) / 20));
-}
+export { parseHitOrDc };
 
 /**
  * How many attacks one turn makes, and with what: `action` attacks of the Attack action (Extra Attack, with Fighter's 11th/20th-level
@@ -63,58 +50,21 @@ export function attacksPerTurn(c: Character, mode: EncounterResourceMode = "rest
   return action + bonus;
 }
 
-function spellDice(spell: KnownSpell): ReturnType<typeof parseDamage> {
-  if (!spell.effect || !spell.effectType || /heal/i.test(spell.effectType)) return null;
-  const parsed = parseDamage(spell.effect);
-  return parsed && parsed.diceCount > 0 ? parsed : null;
+/** The dice of a damaging spell (null for healing, buffs and utility). */
+function spellDice(spell: KnownSpell): { diceCount: number; dieSides: number; modifier: number } | null {
+  return spellOption(spell)?.damage ?? null;
 }
 
-/**
- * Expected damage of one cast of a leveled spell against the context — see the module notes for the save/half-damage convention.
- * `slotLevel` is the slot it is cast with: a higher slot adds dice (or missiles/rays) for the spells listed in `spellRules.ts`.
- */
-function spellExpected(spell: KnownSpell, c: Character, ctx: DamageContext, slotLevel: number = spell.level): number {
-  const dice = spellDice(spell);
-  if (!dice) return 0;
-  const above = Math.max(0, slotLevel - spell.level);
-  const average = diceAverage(dice.diceCount + above * upcastDice(spell.name), dice.dieSides) + dice.modifier;
-  const multi = multiHit(spell.name);
-  const times = multi ? multi.base + above * multi.perLevel : 1;
-  const hitOrDc = parseHitOrDc(spell.hitOrDc);
-  if (hitOrDc?.kind === "attack") {
-    const routine: AttackRoutine = { attacks: times, attackBonus: hitOrDc.bonus, ...dice, diceCount: dice.diceCount + above * upcastDice(spell.name), advantage: "normal" };
-    return routineDamage(routine, ctx.armorClass);
-  }
-  if (hitOrDc?.kind === "save") {
-    const saved = pSucceed(ctx, hitOrDc.ability, hitOrDc.dc);
-    const onSave = spell.level >= 1 ? 0.5 : 0;
-    const perTarget = average * (1 - saved + onSave * saved);
-    return spell.isAreaEffect ? perTarget * ctx.areaTargets : perTarget;
-  }
-  return average * times;
+/** Expected damage of one cast of a spell with a slot of `slotLevel` — the same math every option uses (`core/options.ts`). */
+function spellExpected(spell: KnownSpell, ctx: DamageContext, slotLevel: number = spell.level): number {
+  const option = spellOption(spell);
+  return option ? optionDamage(option, ctx, slotLevel) : 0;
 }
 
-/** The same figure as `spellExpected`, spelled out in its three parts: chance, damage, times. */
+/** The same figure spelled out in its three parts: chance, damage, times. */
 function spellCalc(spell: KnownSpell, ctx: DamageContext, slotLevel: number = spell.level): DamageCalc {
-  const dice = spellDice(spell);
-  if (!dice) return { damage: "—", times: "—" };
-  const above = Math.max(0, slotLevel - spell.level);
-  const count = dice.diceCount + above * upcastDice(spell.name);
-  const average = diceAverage(count, dice.dieSides) + dice.modifier;
-  const diceText = `${count}d${dice.dieSides}${dice.modifier ? ` ${dice.modifier > 0 ? "+" : "−"} ${Math.abs(dice.modifier)}` : ""}`;
-  const multi = multiHit(spell.name);
-  const times = multi ? multi.base + above * multi.perLevel : 1;
-  const hitOrDc = parseHitOrDc(spell.hitOrDc);
-  if (hitOrDc?.kind === "attack") {
-    const hit = routineBreakdown({ attacks: 1, attackBonus: hitOrDc.bonus, ...dice, diceCount: count, advantage: "normal" }, ctx.armorClass).hitChance;
-    return { chance: `${pct(hit)} to hit (spell attack +${hitOrDc.bonus} vs AC ${Math.round(ctx.armorClass)})`, damage: `${diceText} = ${r1(average)} per hit`, times: times > 1 ? `${times} attacks (rays)` : "one attack" };
-  }
-  if (hitOrDc?.kind === "save") {
-    const fail = 1 - pSucceed(ctx, hitOrDc.ability, hitOrDc.dc);
-    const half = spell.level >= 1 ? "; half on a successful save" : "";
-    return { chance: `${pct(fail)} that a target fails its save (DC ${hitOrDc.dc} ${hitOrDc.ability.toUpperCase()})`, damage: `${diceText} = ${r1(average)}${half}`, times: spell.isAreaEffect ? `one cast on ${countOf(Math.round(ctx.areaTargets), "target")}` : "one cast" };
-  }
-  return { damage: `${diceText} = ${r1(average)}${times > 1 ? " per missile" : ""}`, times: times > 1 ? `${times} missiles, which never miss` : "one cast" };
+  const option = spellOption(spell);
+  return option ? optionCalc(option, ctx, slotLevel) : { damage: "—", times: "—" };
 }
 
 function dedupe(spells: KnownSpell[]): KnownSpell[] {
@@ -258,7 +208,7 @@ function candidateRoutines(c: Character, ctx: DamageContext, mode: EncounterReso
       out.push({ label: spell.name, expected: base, base, routine });
     } else {
       const average = diceAverage(dice.diceCount, dice.dieSides) + dice.modifier;
-      const fail = 1 - pSucceed(ctx, hitOrDc.ability, hitOrDc.dc);
+      const fail = 1 - saveSuccess(ctx, hitOrDc.ability, hitOrDc.dc);
       out.push({ label: spell.name, expected: average * fail, base: average * fail, hitChance: fail, routine: null });
     }
   }
@@ -377,7 +327,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         let chosen: KnownSpell | undefined;
         for (const spell of actionSpells) {
           if (spell.level > level || skip(spell)) continue;
-          const g = spellExpected(spell, c, ctx, level) - standard;
+          const g = spellExpected(spell, ctx, level) - standard;
           if (g > gain) {
             gain = g;
             label = spell.name;
@@ -387,7 +337,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
           }
           // Quickened: the same spell with the bonus action instead, on top of the basic action (which then can only be a cantrip or a weapon attack).
           if (quickened > 0 && bonusFree(r)) {
-            const q = spellExpected(spell, c, ctx, level);
+            const q = spellExpected(spell, ctx, level);
             if (q > gain) {
               gain = q;
               label = spell.name;
@@ -401,7 +351,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
         if (bonusFree(r)) {
           for (const spell of bonusSpells) {
             if (spell.level > level || skip(spell)) continue;
-            const g = spellExpected(spell, c, ctx, level);
+            const g = spellExpected(spell, ctx, level);
             if (g > gain) {
               gain = g;
               label = spell.name;
@@ -459,7 +409,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     if (!kind || concentrating) continue;
     for (const level of new Set(allSlots)) {
       if (level < spell.level) continue;
-      const cast = spellExpected(spell, c, ctx, level);
+      const cast = spellExpected(spell, ctx, level);
       let repeat = cast;
       if (kind.mode === "repeat" && kind.repeatDicePerSlotLevel) repeat = diceAverage(kind.repeatDicePerSlotLevel * level, kind.repeatSides ?? 6);
       const gains = Array.from({ length: rounds }, (_, r) => (r === 0 ? cast - standard : kind.mode === "zone" ? cast : Math.max(0, repeat - standard)));
@@ -512,7 +462,7 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
       pool.forEach((level, index) => {
         for (const spell of reactionSpells) {
           if (spell.level > level) continue;
-          const g = spellExpected(spell, c, ctx, level);
+          const g = spellExpected(spell, ctx, level);
           if (g > best.gain + 1e-9) best = { gain: g, index, label: `${spell.name} (level ${level} slot)`, spell, level };
         }
       });
@@ -1008,7 +958,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       if (p.economy === "reaction") reaction.push(p.label);
     }
     if (riders.some((x) => x.economy === "bonus") && bonusUsed.length === 0) bonusUsed.push(`${riders.find((x) => x.economy === "bonus")!.label} (only on a crit)`);
-    return { action, bonus: bonusUsed, reaction };
+    return { action, bonus: bonusUsed, reaction, legendary: [], legendarySpent: 0 };
   });
 
   const types = new Set<string>();

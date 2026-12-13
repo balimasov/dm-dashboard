@@ -44,6 +44,9 @@ export interface TurnLedger {
   action: string[];
   bonus: string[];
   reaction: string[];
+  /** A creature's legendary actions used this round, and how many of its pool they cost. */
+  legendary: string[];
+  legendarySpent: number;
 }
 
 /**

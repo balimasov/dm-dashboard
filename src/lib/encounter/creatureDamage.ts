@@ -1,86 +1,19 @@
 import { AbilityScores, AttackRoutineOverride, Creature, CreatureAttack, CreatureTrait } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
-import { CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
-import { diceAverage, parseDamage } from "./dice";
+import { CombatantDamage, DamageCalc, DamageContext, DamageSource, FORECAST_ROUNDS, TurnLedger } from "./damageContext";
+import { emptyTurn } from "./core/economy";
+import { diceAverage } from "./dice";
+import { attackDamageOf, optionCalc, optionDamage, optionPerHit, saveSuccess } from "./core/options";
+import { bestLegendary, legendaryBudget, legendaryCost, multiattackCount, multiattackPlan, traitSaveOption } from "./core/extractCreature";
 
-const NUMBER_WORDS: Record<string, number> = {
-  a: 1, an: 1, one: 1, once: 1, two: 2, twice: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
-  // Ukrainian homebrew stat blocks write the count in words too.
-  одну: 1, одна: 1, одне: 1, один: 1, дві: 2, два: 2, три: 3, чотири: 4, "п'ять": 5, шість: 6,
-};
-const COUNT_WORD = "a|an|one|two|three|four|five|six|seven|eight|одну|одна|одне|один|дві|два|три|чотири|п['’ʼ]ять|шість|\\d+";
-/** "attack" in English or Ukrainian (атака, атаки, атак...). */
-const ATTACK_WORD = "attacks?|атак\\p{L}*";
-
-function readCount(token: string): number {
-  return NUMBER_WORDS[token.toLowerCase().replace(/[’ʼ]/g, "'")] ?? Number(token);
-}
-
-/** One group of identical attacks in a Multiattack; `hint` is the attack name the text gave for it, when it gave one. */
-export interface MultiattackPart {
-  count: number;
-  hint?: string;
-}
-
-/**
- * What a Multiattack's text says, as alternatives (a text with "or" offers
- * several routines; the caller picks the strongest). Each alternative is a
- * list of attack groups: "one Bite attack and two Claw attacks" is
- * [1 × Bite, 2 × Claw]; "three attacks: one with its Bite and two with its
- * Claws" is [1 × Bite, 2 × Claws]; "three melee attacks" is [3 × melee]. A
- * stat block's own text is the only place this lives — the structured trait
- * fields have no field for it (see `creatureStructuredInfer.ts`). Text that
- * offers to *replace* an attack with something else ("can replace one attack
- * with a spell") is cut off, so a replacement is never counted as an extra
- * attack. `null` when no number can be read, so the caller can flag the figure
- * as partial instead of guessing.
- */
-export function multiattackPlan(description: string | undefined): MultiattackPart[][] | null {
-  if (!description) return null;
-  const start = description.search(/(?<![\p{L}])(?:makes?|здійснює|здійснюють|робить|виконує|проводить)(?![\p{L}])/iu);
-  if (start < 0) return null;
-  const text = description.slice(start).split(/(?<![\p{L}])(?:replace|substitute|instead|in place of|can cast|can use|замість|замінити|замінює)(?![\p{L}])/iu)[0];
-
-  const alternatives: MultiattackPart[][] = [];
-  for (const alternative of text.split(/(?<![\p{L}])(?:or|або)(?![\p{L}])/iu)) {
-    const withNames = [...alternative.matchAll(new RegExp(`\\b(${COUNT_WORD}|once|twice)\\s+(?:with|using)\\s+(?:its|his|her|their|the|a|an)?\\s*([\\w'’ -]+?)(?=\\s+and\\b|[,.;:]|$)`, "gi"))];
-    if (withNames.length > 0) {
-      alternatives.push(withNames.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() })));
-      continue;
-    }
-    const direct = [...alternative.matchAll(new RegExp(`(?<![\\p{L}\\d])(${COUNT_WORD})\\s+((?:[\\p{L}'’-]+\\s+){0,3}?)(?:${ATTACK_WORD})(?![\\p{L}])`, "giu"))];
-    if (direct.length > 0) alternatives.push(direct.map((m) => ({ count: readCount(m[1]), hint: m[2].trim() || undefined })));
-  }
-  return alternatives.length > 0 ? alternatives : null;
-}
-
-/** The total number of attacks of the strongest-by-count alternative — the headline "×N". */
-export function multiattackCount(description: string | undefined): number | null {
-  const plan = multiattackPlan(description);
-  if (!plan) return null;
-  return Math.max(...plan.map((alt) => alt.reduce((t, part) => t + part.count, 0)));
-}
+export { multiattackCount, multiattackPlan };
 
 /** Damage of a stat-block attack as one routine — its several rolls (a bite plus extra cold damage) are folded into one expression. */
 function attackRoutine(attack: CreatureAttack, attacks: number): { routine: AttackRoutine; bonusMissing: boolean } {
-  let diceCount = 0;
-  let dieSides = 0;
-  let modifier = 0;
-  for (const roll of attack.damage) {
-    const parsed = parseDamage(roll.dice);
-    if (!parsed) continue;
-    if (diceCount === 0 && parsed.diceCount > 0) {
-      diceCount = parsed.diceCount;
-      dieSides = parsed.dieSides;
-      modifier += parsed.modifier;
-    } else {
-      modifier += diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
-    }
-  }
-  const bonusMissing = attack.attackBonus === undefined;
+  const { diceCount, dieSides, modifier } = attackDamageOf(attack);
   return {
     routine: { attacks, attackBonus: attack.attackBonus ?? 4, diceCount, dieSides, modifier, advantage: "normal" },
-    bonusMissing,
+    bonusMissing: attack.attackBonus === undefined,
   };
 }
 
@@ -103,91 +36,25 @@ interface SaveDamage {
   calc: DamageCalc;
 }
 
-/** "Recharge 5-6" → 2/6, "Recharge 6" → 1/6; null for anything that isn't a dice recharge. */
-function rechargeChance(recharge: string): number | null {
-  const match = recharge.match(/recharge\s*(\d)(?:\s*-\s*(\d))?/i);
-  if (!match) return null;
-  const low = Number(match[1]);
-  const high = match[2] ? Number(match[2]) : low;
-  return Math.max(0, Math.min(1, (high - low + 1) / 6));
-}
-
-/**
- * Damage of a save-based action. The structured `save` field carries only
- * the DC and ability; the damage dice exist only in the trait's description,
- * so they are read from it ("... takes 45 (13d6) fire damage ...") and the
- * result is reported as a partial-data gap by the caller.
- */
+/** A save-based action's figures against the context — the option's own math, shaped for the planner. */
 function saveDamage(trait: CreatureTrait, ctx: DamageContext): SaveDamage | null {
-  if (!trait.save || !trait.description) return null;
-  // "takes 45 (13d6) fire damage", "takes 2d6 Cold damage" — or, failing both, a structured effect carrying the dice.
-  const match =
-    trait.description.match(/\((\d+d\d+(?:\s*[+-]\s*\d+)?)\)\s*(?:([a-z]+)\s+)?damage/i) ??
-    trait.description.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)\s+(?:([A-Za-z]+)\s+)?damage/i) ??
-    (() => {
-      const effect = (trait.effects ?? []).find((e) => /^\d+d\d+/.test(e.amount ?? "") && /damage|шкод/i.test(e.label ?? ""));
-      return effect ? ([effect.amount, effect.amount, ((effect.label ?? "").match(/([A-Za-z]+) damage/i) ?? [])[1]] as unknown as RegExpMatchArray) : null;
-    })();
-  if (!match) return null;
-  const parsed = parseDamage(match[1]);
-  if (!parsed) return null;
-  const fullDamage = diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
-  const saved = Math.min(1, Math.max(0, (21 + ctx.saveBonus(trait.save.ability) - trait.save.dc) / 20));
-  const half = /half as much damage|half damage|вдвічі менше|половин/i.test(trait.description) ? 0.5 : 0;
-  const perTarget = fullDamage * (1 - saved + half * saved);
-  const area = Boolean(trait.aoe);
-  const recharge = trait.recharge ? rechargeChance(trait.recharge) : null;
+  const option = traitSaveOption(trait);
+  if (!option || option.roll.kind !== "save") return null;
+  const roll = option.roll;
+  const solo = { ...ctx, areaTargets: 1 };
+  const saved = saveSuccess(ctx, roll.ability, roll.dc);
   return {
     name: trait.name,
-    fullDamage,
-    perTarget,
-    total: area ? perTarget * ctx.areaTargets : perTarget,
-    perRoundChance: trait.recharge ? (recharge ?? 0) : 1,
-    unlimited: !trait.recharge,
-    area,
-    types: match[2] ? [match[2].toLowerCase()] : [],
-    calc: {
-      chance: `${Math.round((1 - saved) * 100)}% that a target fails its save (DC ${trait.save.dc} ${trait.save.ability.toUpperCase()})`,
-      damage: `${Math.round(fullDamage * 10) / 10}${half ? "; half on a successful save" : "; nothing on a successful save"}`,
-      times: area ? `one use on ${ctx.areaTargets} ${ctx.areaTargets === 1 ? "target" : "targets"}` : "one use",
-    },
-    detail: `DC ${trait.save.dc} ${trait.save.ability.toUpperCase()}: ${Math.round((1 - saved) * 100)}% fail × ${Math.round(fullDamage)} damage${half ? ", half on a save" : ""}${area ? `, assumed to hit ${ctx.areaTargets} ${ctx.areaTargets === 1 ? "target" : "targets"}` : ""}`,
+    fullDamage: optionPerHit(option),
+    perTarget: optionDamage(option, solo),
+    total: optionDamage(option, ctx),
+    perRoundChance: option.cost.availability,
+    unlimited: option.cost.availability === 1 && !trait.recharge,
+    area: roll.area,
+    types: option.types,
+    calc: optionCalc(option, ctx),
+    detail: `DC ${roll.dc} ${roll.ability.toUpperCase()}: ${Math.round((1 - saved) * 100)}% fail × ${Math.round(optionPerHit(option))} damage${roll.half ? ", half on a save" : ""}${roll.area ? `, assumed to hit ${ctx.areaTargets} ${ctx.areaTargets === 1 ? "target" : "targets"}` : ""}`,
   };
-}
-
-function legendaryCost(trait: CreatureTrait): number {
-  const match = `${trait.name} ${trait.description ?? ""}`.match(/costs?\s+(\d+)\s+actions?|коштує\s+(\d+)/i);
-  return match ? Math.max(1, Number(match[1] ?? match[2])) : 1;
-}
-
-/** How many legendary actions the creature has per round — from its "Legendary Actions" trait ("can take 3 legendary actions", "has one Legendary Action"); 3 when the text names no number. */
-function legendaryBudget(traits: CreatureTrait[]): number {
-  const intro = traits.find((t) => /^legendary actions?/i.test(t.name));
-  const match = intro?.description?.match(new RegExp(`(?<![\\p{L}\\d])(${COUNT_WORD})\\s+legendary\\s+actions?`, "iu"));
-  return match ? Math.max(1, readCount(match[1])) : 3;
-}
-
-/**
- * Most damage a creature can deal with its legendary actions in one round: each option (an attack or a
- * save-based action in the legendary list) has a damage and an action cost, and the budget is spent on the best
- * mix — a 1-cost attack three times can beat a 2-cost one plus a 1-cost one.
- */
-function bestLegendary(options: Array<{ name: string; damage: number; cost: number }>, budget: number): { damage: number; used: Array<{ name: string; times: number }> } {
-  const best: Array<{ damage: number; used: Map<string, number> }> = Array.from({ length: budget + 1 }, () => ({ damage: 0, used: new Map() }));
-  for (let spent = 1; spent <= budget; spent++) {
-    best[spent] = { damage: best[spent - 1].damage, used: new Map(best[spent - 1].used) };
-    for (const option of options) {
-      if (option.cost > spent) continue;
-      const before = best[spent - option.cost];
-      if (before.damage + option.damage > best[spent].damage + 1e-9) {
-        const used = new Map(before.used);
-        used.set(option.name, (used.get(option.name) ?? 0) + 1);
-        best[spent] = { damage: before.damage + option.damage, used };
-      }
-    }
-  }
-  const top = best[budget];
-  return { damage: top.damage, used: [...top.used].map(([name, times]) => ({ name, times })) };
 }
 
 export interface CreatureDamageOptions {
@@ -376,6 +243,22 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   for (const reaction of reactionAttacks) {
     sources.push({ label: `Reaction · ${reaction.name}`, ref: { kind: "trait", name: reaction.name }, economy: "reaction", calc: { damage: "not counted", times: "one reaction per round" }, note: "A reaction needs a trigger (an opportunity attack, being hit...).", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
   }
+  // ---- Turn ledger: what the creature spends each round — one action (a Multiattack is one), its bonus action, its reaction, and its
+  // legendary actions from the shared pool, spent between other creatures' turns.
+  const legendaryCostOf = (name: string) => legendaryOptions.find((o) => o.name === name)?.cost ?? 1;
+  const ledger: TurnLedger[] = Array.from({ length: 3 }, (_, r): TurnLedger => {
+    const turn = emptyTurn();
+    const surge = r === 0 && limitedSave && limitedSave.total - standardBase > 0;
+    const action = surge ? limitedSave!.name : useSave && unlimitedSave ? unlimitedSave.name : routineLabel;
+    if (action !== "No attack") turn.action.push(action);
+    if (bonusDamage > 0) turn.bonus.push(bonusName ?? "Bonus action");
+    if (reactionAttacks[0]) turn.reaction.push(`${reactionAttacks[0].name} (not counted)`);
+    for (const used of legendaryPlan.used) {
+      turn.legendary.push(`${used.name} ×${used.times}`);
+      turn.legendarySpent += used.times * legendaryCostOf(used.name);
+    }
+    return turn;
+  });
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {
     sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, detail: "Your damage change for this encounter", standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });
@@ -386,6 +269,7 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
 
   return {
     sources,
+    ledger,
     standard: standard * multiplier,
     perRound: sustainedFull,
     opening: openingFull,
