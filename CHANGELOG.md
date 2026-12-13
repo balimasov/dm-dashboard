@@ -12,6 +12,12 @@
 - **MINOR** (`0.x.0`) — нова функціональність, зворотно сумісна.
 - **MAJOR** (`x.0.0`) — після виходу з `0.x.x`, чи ламаючі зміни.
 
+## [1.169.5] - 2026-12-13
+
+### Змінено
+- Блок Adjust: прибрано всю панель розрахунку (Hit chance, Crit chance, Damage with no misses, Expected attack damage) і заголовок «Attack routine behind Dmg · basic — edit any input» — ті самі числа вже є в хінтах таблиці Damage sources.
+- Поля Adjust перекомпоновано під відсутню панель: два повзунки (Attack bonus і Target armor class) в одному рядку, нижче — Advantage, Attacks, Dice, Modifier і Reset в рядок з переносом.
+
 ## [1.169.4] - 2026-12-13
 
 ### Змінено
