@@ -939,7 +939,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       label,
       economy,
       ref: entry.ref,
-      terms: entry.terms && /slot\)|free cast/.test(label) && entry.economy !== "free" ? { ...entry.terms, times: { ...entry.terms.times, rounds: { used: entry.rounds, of: len } } } : entry.terms,
+      terms: entry.terms && entry.economy !== "free" ? { ...entry.terms, times: { ...entry.terms.times, rounds: { used: entry.rounds, of: len } } } : entry.terms,
       hint: entry.hint,
       from: entry.from,
       standard: 0,
