@@ -89,10 +89,19 @@ function dedupe(spells: KnownSpell[]): KnownSpell[] {
   });
 }
 
+/** The weapon's rule, when its extra damage is a one-time coating rather than a bonus on every hit. */
+function coatingRule(a: Attack, c: Character) {
+  const rule = findRule(a.name, rulesetOf(c), "weapon");
+  return rule?.status === "modeled" && rule.effect.kind === "weaponExtraOnce" ? { rule, effect: rule.effect } : undefined;
+}
+const isCoatingWeapon = (a: Attack, c: Character) => coatingRule(a, c) !== undefined;
+
 function weaponRoutine(a: Attack, c: Character, mode: EncounterResourceMode): AttackRoutine | null {
   const parsed = parseDamage(a.damage);
   if (!parsed) return null;
-  const extra = parseDamage(a.extraDamage);
+  // A weapon whose extra damage is a one-time coating (Whisper of the Underdark) does not add it to every hit.
+  const coated = isCoatingWeapon(a, c);
+  const extra = coated ? null : parseDamage(a.extraDamage);
   let modifier = parsed.modifier + (extra ? diceAverage(extra.diceCount, extra.dieSides) + extra.modifier : 0);
   if (a.attackType === "melee") modifier += rageBonus(c, mode);
   return {
@@ -155,21 +164,22 @@ const isLight = (a: Attack) => hasProp(a, "Light") || (a.weaponType !== undefine
 
 /**
  * The extra attack of the Light property: after attacking with a Light weapon, one attack with a *different* Light weapon — as a bonus
- * action, or as part of the Attack action when the main weapon has the Nick mastery. It adds no ability modifier to damage unless
+ * action, or as part of the Attack action when the weapon making that extra attack has the Nick mastery. It adds no ability modifier to damage unless
  * the Two-Weapon Fighting style says so. D&D Beyond's damage already includes the modifier, so it is taken back out here.
  */
-function lightOffhand(main: Attack, c: Character, ctx: DamageContext, mode: EncounterResourceMode): CandidateRoutine["offhand"] {
+function lightOffhand(main: Attack, c: Character, ctx: DamageContext, mode: EncounterResourceMode, nickOnly = false): CandidateRoutine["offhand"] {
   if (main.attackType !== "melee" || !isLight(main)) return undefined;
   const style = c.features.some((f) => /^Two-Weapon Fighting/i.test(f.name));
   let best: CandidateRoutine["offhand"];
   for (const other of c.attacks) {
     if (other.id === main.id || other.attackType !== "melee" || !isLight(other) || /^Unarmed Strike$/i.test(other.name)) continue;
+    if (nickOnly && other.mastery !== "Nick") continue;
     const base = weaponRoutine(other, c, mode);
     if (!base) continue;
     const mod = abilityModifier(hasProp(other, "Finesse") ? Math.max(c.stats.str, c.stats.dex) : c.stats.str);
     const routine: AttackRoutine = { ...base, attacks: 1, modifier: style ? base.modifier : base.modifier - Math.max(0, mod) };
     const damage = routineDamage(routine, ctx.armorClass);
-    if (!best || damage > best.damage) best = { attack: other, routine, damage, economy: main.mastery === "Nick" ? "action" : "bonus", style };
+    if (!best || damage > best.damage) best = { attack: other, routine, damage, economy: other.mastery === "Nick" ? "action" : "bonus", style };
   }
   return best;
 }
@@ -185,8 +195,12 @@ function candidateRoutines(c: Character, ctx: DamageContext, mode: EncounterReso
       const sneak = sneakExpected(c, attack, routineBreakdown(routine, ctx.armorClass).hitChance, routine.attacks);
       out.push({ label: attack.name, attack, expected: base + sneak, base, routine });
       // A Monk's bonus action already goes on Martial Arts strikes; everyone else can fight with two Light weapons.
-      const offhand = c.className === "Monk" ? undefined : lightOffhand(attack, c, ctx, mode);
-      if (offhand) {
+      // The strongest off-hand weapon, and the strongest one with Nick (it frees the bonus action): both are tried, the better total wins.
+      const offhands = c.className === "Monk" ? [] : [lightOffhand(attack, c, ctx, mode), lightOffhand(attack, c, ctx, mode, true)];
+      const seenOff = new Set<string>();
+      for (const offhand of offhands) {
+        if (!offhand || seenOff.has(offhand.attack.id)) continue;
+        seenOff.add(offhand.attack.id);
         const b = routineBreakdown(routine, ctx.armorClass);
         const sneakBoth = sneakExpected(c, attack, b.hitChance, routine.attacks + 1);
         out.push({ label: attack.name, attack, expected: base + offhand.damage + sneakBoth, base, routine, offhand });
@@ -244,6 +258,8 @@ interface ExtraSchedule {
 /** Damage that comes from a limited pool (Arcane Jolt, Hurl Through Hell) — spent on the first rounds, one use per round. */
 interface LimitedRider {
   label: string;
+  /** What using it costs — most ride on a hit for free; a poison coating takes the bonus action. */
+  economy: ActionKind;
   gain: number;
   uses: number;
   detail: string;
@@ -437,8 +453,10 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
     let left = rider.uses;
     for (let r = 0; r < rounds && left > 0; r++) {
       if (blocked.has(r)) continue;
+      // A rider that costs the bonus action needs a round where it is still free: not the round of a Hex cast or a Smite.
+      if (rider.economy === "bonus" && (!bonusFree(r) || picks.some((p) => p.round === r && p.economy === "bonus"))) continue;
       extra[r] += rider.gain;
-      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: "free", detail: rider.detail, hint: rider.hint, from: rider.from });
+      picks.push({ round: r, label: rider.label, gain: rider.gain, economy: rider.economy, detail: rider.detail, hint: rider.hint, from: rider.from });
       left -= 1;
     }
   }
@@ -612,7 +630,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           const uses = limitedUses(c, effect.uses, mode) ?? effect.defaultUses;
           const gain = quantityAverage(effect.amount, effectCtx) * chance;
           if (gain > 0 && uses > 0) {
-            limited.push({ label: feature.name, gain, uses, from: feature.source, hint: rule.hint, detail: `${quantityText(effect.amount, effectCtx)} on a hit × ${pct(pHit)} that an attack hits${savePart}; ${uses} ${uses === 1 ? "use" : "uses"}, one per round from round 1` });
+            limited.push({ label: feature.name, economy: "free", gain, uses, from: feature.source, hint: rule.hint, detail: `${quantityText(effect.amount, effectCtx)} on a hit × ${pct(pHit)} that an attack hits${savePart}; ${uses} ${uses === 1 ? "use" : "uses"}, one per round from round 1` });
           }
           continue;
         }
@@ -631,6 +649,30 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
           riders.push(source);
         }
       }
+    }
+    // A weapon whose extra damage is a one-time coating (Whisper of the Underdark): applied with the bonus action, dealt once, unless the target saves.
+    for (const [used, swings] of [[best?.attack, routine?.attacks ?? 1], [best?.offhand?.attack, 1]] as const) {
+      if (!used || !core) continue;
+      const coat = coatingRule(used, c);
+      const extra = parseDamage(used.extraDamage);
+      if (!coat || !extra) continue;
+      if (bonusBlocked) {
+        dropped.push(`${used.name}'s poison coating needs a bonus action, and ${bonusUser} already uses it every round`);
+        continue;
+      }
+      const { ability, dc } = coat.effect.save;
+      const fail = 1 - Math.min(1, Math.max(0, (21 + ctx.saveBonus(ability) - dc) / 20));
+      const pHitWeapon = 1 - (1 - core.hit) ** swings;
+      const average = diceAverage(extra.diceCount, extra.dieSides) + extra.modifier;
+      limited.push({
+        label: `${used.name} · poison coating`,
+        economy: "bonus",
+        gain: average * pHitWeapon * fail,
+        uses: 1,
+        from: "Item",
+        hint: coat.rule.status === "modeled" ? coat.rule.hint : "",
+        detail: `${used.extraDamage} once, when the coated blade hits (${Math.round(pHitWeapon * 100)}% that one of ${swings} ${swings === 1 ? "swing hits" : "swings hits"}) and the target fails its save (${Math.round(fail * 100)}%); the bonus action is spent coating it, and it is not added to every hit`,
+      });
     }
     // Only one concentration spell can be kept up: the one that adds the most.
     let reserveSlot = false;
@@ -652,13 +694,18 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
 
   // Compare the strongest few candidates on their full totals (a cantrip can beat a weapon until the weapon's riders are added), then redo the winner with the DM's overrides.
   let chosen = analyze(candidates[0], undefined);
-  for (const candidate of candidates.slice(1, 8)) {
+  for (const candidate of candidates.slice(1, 16)) {
     const trial = analyze(candidate, undefined);
-    if (trial.standard > chosen.standard + 1e-9) chosen = trial;
+    // On a tie the plan that leaves the bonus action free is the better one (it can still be spent on a spell or a smite).
+    const tie = Math.abs(trial.standard - chosen.standard) <= 1e-6;
+    if (trial.standard > chosen.standard + 1e-6 || (tie && chosen.bonusBlocked && !trial.bonusBlocked)) chosen = trial;
   }
   const { best, routine, attackDamage, breakdown, core, riders, limited, reserveSlot, concentrating, sneak, standard, advantageFrom, bonusStrikes, dropped, offDamage, offBonus, bonusBlocked } = analyze(chosen.best, setup?.attack);
   for (const note of dropped) gaps.push(`Not counted — ${note}`);
   const bonusBudget: BonusBudget = { everyRound: bonusBlocked, castInRoundOne: concentrating };
+  for (const used of [best?.attack, best?.offhand?.attack]) {
+    if (used?.conditionalDamage) gaps.push(`Not counted — bonus damage that applies only in a stated case: ${used.name} ${used.conditionalDamage}`);
+  }
   const routineLabel = best?.label ?? "No attack";
 
   // Features that depend on where the enemies stand are never counted — say so rather than hide it.
@@ -764,7 +811,7 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       sources.push({
         label: `${off.attack.name} off-hand ×1`,
         economy: off.economy,
-        detail: `${off.economy === "action" ? `One extra attack with a different Light weapon as part of the Attack action (${best.label} has Nick)` : "One attack with a different Light weapon as a bonus action"}; ${off.style ? "the Two-Weapon Fighting style adds the ability modifier to its damage" : "no ability modifier on its damage (no Two-Weapon Fighting style)"}`,
+        detail: `${off.economy === "action" ? `One extra attack with a different Light weapon as part of the Attack action (${off.attack.name} has Nick)` : "One attack with a different Light weapon as a bonus action"}; ${off.style ? "the Two-Weapon Fighting style adds the ability modifier to its damage" : "no ability modifier on its damage (no Two-Weapon Fighting style)"}`,
         standard: offDamage,
         perRound: offDamage,
         opening: offDamage,

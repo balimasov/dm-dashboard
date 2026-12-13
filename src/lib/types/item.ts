@@ -92,6 +92,8 @@ export interface Attack {
   category?: "Simple" | "Martial";
   /** Bonus damage a magic property grants beyond the weapon's own dice (e.g. a poisoned blade's "+2d10 Poison") — D&D Beyond's own `grantedModifiers` entries of `type: "damage"`. Rare; most weapons have none. */
   extraDamage?: string;
+  /** Bonus damage that applies only in a stated case (e.g. "+1d6 Radiant (When you hit an Undead with this weapon)") — shown with the notes, but never counted as damage on every hit. */
+  conditionalDamage?: string;
   /** e.g. "5 ft." (melee) or "150/600 ft." (ranged/thrown) — always set, matching D&D Beyond's own Range column showing a melee weapon's reach too. */
   range?: string;
   /** An unproficient attack still gets an ability-mod-only bonus, so this is shown as a caveat rather than hidden. */

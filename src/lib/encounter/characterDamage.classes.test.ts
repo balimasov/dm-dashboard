@@ -264,15 +264,15 @@ describe("two weapons, smites and two spells in a turn", () => {
   const dagger = (over = {}) => makeAttack({ id: "d1", name: "Dagger", attackBonus: 7, damage: "1d4 +4", properties: ["Finesse", "Light", "Thrown"], ...over });
   const shortsword = (over = {}) => makeAttack({ id: "s1", name: "Shortsword", attackBonus: 7, damage: "1d6 +4", properties: ["Finesse", "Light"], ...over });
 
-  test("Alor (two Light weapons, Nick on the Scimitar, Two-Weapon Fighting): the off-hand attack is part of the Attack action", () => {
+  test("Alor (old export; two Light weapons, Nick on the Scimitar, Two-Weapon Fighting): the off-hand attack is part of the Attack action", () => {
     const alor = load("alor-fighter");
     const d = characterDamage(alor, { armorClass: 15, saveBonus: () => 2, areaTargets: 3 }, "rested", 4);
     const off = d.sources.find((s) => s.label.includes("off-hand"));
-    expect(off?.label).toBe("Shortsword off-hand ×1");
+    expect(off?.label).toBe("Scimitar off-hand ×1");
     expect(off?.economy).toBe("action");
     expect(off?.detail).toMatch(/Nick/);
     expect(off?.detail).toMatch(/adds the ability modifier/);
-    expect(d.routineLabel).toBe("Scimitar");
+    expect(d.routineLabel).toBe("Shortsword");
     expect(d.standard).toBeGreaterThan(14);
     expect(d.ledger![0].bonus).toEqual([]);
   });
@@ -405,5 +405,65 @@ describe("Lilith's Blade of the First Dawn: Finesse, Light, Vex", () => {
   test("with only the Blade equipped there is no second weapon to fight with", () => {
     const lilith = makeCharacter({ ruleset: "2024", className: "Paladin", level: 5, features: [makeFeature("Two-Weapon Fighting")], attacks: [blade()] });
     expect(characterDamage(lilith, ctx, "rested", 3).sources.some((s) => s.label.includes("off-hand"))).toBe(false);
+  });
+});
+
+describe("Alor and Lilith (real exports, level 6): the same two-weapon build is read the same way", () => {
+  const dc = { armorClass: 14, saveBonus: () => 2, areaTargets: 3 };
+  const alor = () => load("alor-fighter-two-weapons-6");
+  const lilith = () => load("lilith-paladin-two-weapons-6");
+
+  test("the parser keeps the Light and Vex marks of both magic Shortswords", () => {
+    const whisper = alor().attacks.find((a) => a.name === "Whisper of the Underdark")!;
+    const blade = lilith().attacks.find((a) => a.name === "Blade of the First Dawn")!;
+    for (const weapon of [whisper, blade]) {
+      expect(weapon.properties).toEqual(expect.arrayContaining(["Finesse", "Light"]));
+      expect(weapon.mastery).toBe("Vex");
+    }
+  });
+
+  test("an extra-damage modifier with a restriction (Undead only) is kept apart from the damage on every hit", () => {
+    const blade = lilith().attacks.find((a) => a.name === "Blade of the First Dawn")!;
+    expect(blade.extraDamage).toBeUndefined();
+    expect(blade.conditionalDamage).toMatch(/\+1d6 Radiant.*Undead/);
+    expect(characterDamage(lilith(), dc, "rested", 4).gaps.join(" ")).toMatch(/applies only in a stated case: Blade of the First Dawn/);
+  });
+
+  test("both fight with the magic Shortsword ×2 and the Nick Scimitar as the off-hand attack, made as part of the Attack action", () => {
+    for (const c of [alor(), lilith()]) {
+      const d = characterDamage(c, dc, "rested", 4);
+      expect(d.sources[0].label).toMatch(/^(Whisper of the Underdark|Blade of the First Dawn) ×2$/);
+      const off = d.sources.find((s) => s.label.includes("off-hand"));
+      expect(off?.label).toBe("Scimitar off-hand ×1");
+      expect(off?.economy).toBe("action");
+      expect(off?.detail).toMatch(/Scimitar has Nick/);
+      expect(off?.detail).toMatch(/Two-Weapon Fighting style adds/);
+    }
+  });
+
+  test("their basic damage matches: the same weapon dice, the same attack bonus, the same off-hand", () => {
+    const a = characterDamage(alor(), dc, "rested", 4);
+    const l = characterDamage(lilith(), dc, "rested", 4);
+    const main = (d: ReturnType<typeof characterDamage>) => d.sources[0].standard;
+    // Both have +9 to hit and 1d6 +6; Whisper's +2d10 is a one-time coating, not part of every hit.
+    expect(main(a)).toBeCloseTo(main(l), 5);
+    expect(a.sources.find((s) => s.label.includes("off-hand"))!.standard).toBeLessThan(a.sources[0].standard);
+  });
+
+  test("Whisper of the Underdark's 2d10 poison is one coating (bonus action, CON save), not 2d10 on every hit", () => {
+    const d = characterDamage(alor(), dc, "rested", 4);
+    expect(d.standard).toBeLessThan(30);
+    const coat = d.sources.find((s) => s.label.includes("poison coating"))!;
+    expect(coat.economy).toBe("bonus");
+    expect(coat.standard).toBe(0);
+    expect(d.ledger![0].bonus).toEqual(["Whisper of the Underdark · poison coating"]);
+    expect(d.ledger![1].bonus).toEqual([]);
+  });
+
+  test("Lilith's bonus action goes to Divine Favor in round 1 and to a smite afterwards; Alor's Nick off-hand leaves his free for the coating", () => {
+    const l = characterDamage(lilith(), dc, "rested", 4);
+    expect(l.ledger![0].bonus).toEqual(["Cast Divine Favor"]);
+    expect(l.ledger![1].bonus[0]).toMatch(/^Divine Smite/);
+    for (const turn of l.ledger!) expect(turn.bonus.length).toBeLessThanOrEqual(1);
   });
 });

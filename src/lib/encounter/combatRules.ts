@@ -57,6 +57,8 @@ export type CombatEffect =
   /** Give up the advantage on one attack for extra damage on it (Brutal Strike). */
   | { kind: "forgoAdvantage"; amount: Quantity }
   /** Extra damage once per turn on a hit, spent from a limited pool (Arcane Jolt, Hurl Through Hell). */
+  /** A weapon's "extra damage" is not on every hit but a one-time coating (Whisper of the Underdark): applied with the bonus action, then dealt once unless the target saves. */
+  | { kind: "weaponExtraOnce"; save: { ability: "str" | "dex" | "con" | "int" | "wis" | "cha"; dc: number } }
   | { kind: "limitedDamage"; amount: Quantity; uses: RegExp; defaultUses: number; save?: { ability: "str" | "dex" | "con" | "int" | "wis" | "cha"; dc: "spellSaveDc" }; when?: Condition };
 
 interface RuleBase {
@@ -65,7 +67,7 @@ interface RuleBase {
   /** `any` = the same under both rulebooks. */
   ruleset: Ruleset | "any";
   /** What the name is matched against; features by default. */
-  appliesTo?: "feature" | "spell";
+  appliesTo?: "feature" | "spell" | "weapon";
 }
 
 export type CombatRule =
@@ -93,7 +95,7 @@ function nameMatches(rule: CombatRule, name: string): boolean {
 }
 
 /** The rule describing a feature of a given ruleset, if the catalog knows it. */
-export function findRule(name: string, ruleset: Ruleset, appliesTo: "feature" | "spell" = "feature"): CombatRule | undefined {
+export function findRule(name: string, ruleset: Ruleset, appliesTo: "feature" | "spell" | "weapon" = "feature"): CombatRule | undefined {
   return COMBAT_RULES.find((rule) => (rule.ruleset === ruleset || rule.ruleset === "any") && (rule.appliesTo ?? "feature") === appliesTo && nameMatches(rule, name));
 }
 
@@ -121,11 +123,11 @@ export interface MatchedRule {
 }
 
 /** Every feature and known spell of the character that has a rule, paired with it (once per name). */
-export function matchRules(character: Pick<Character, "ruleset" | "features"> & Partial<Pick<Character, "knownSpells">>): MatchedRule[] {
+export function matchRules(character: Pick<Character, "ruleset" | "features"> & Partial<Pick<Character, "knownSpells" | "attacks">>): MatchedRule[] {
   const ruleset = rulesetOf(character);
   const out: MatchedRule[] = [];
   const seen = new Set<string>();
-  const add = (name: string, source: string, appliesTo: "feature" | "spell") => {
+  const add = (name: string, source: string, appliesTo: "feature" | "spell" | "weapon") => {
     const key = `${appliesTo}|${plain(name)}`;
     if (seen.has(key)) return;
     const rule = findRule(name, ruleset, appliesTo);
@@ -135,6 +137,7 @@ export function matchRules(character: Pick<Character, "ruleset" | "features"> & 
   };
   for (const feature of character.features) add(feature.name, feature.source, "feature");
   for (const spell of character.knownSpells ?? []) add(spell.name, spell.source, "spell");
+  for (const attack of character.attacks ?? []) add(attack.name, "Item", "weapon");
   return out;
 }
 

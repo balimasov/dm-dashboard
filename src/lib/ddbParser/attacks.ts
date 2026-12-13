@@ -386,13 +386,14 @@ export function computeAttacks(data: RawDdbData, abilities: AbilityScores, profB
     // (e.g. a poisoned blade) — D&D Beyond's own "Notes" column shows this
     // as "+2d10 Poison" alongside the property list, confirmed on a real
     // export (`type: "damage"`, `dice.diceString`, `friendlySubtypeName`).
-    const extraDamageMods = grantedMods.filter((gm) => gm.type === "damage" && gm.dice?.diceString);
-    const extraDamage =
-      extraDamageMods.length > 0
-        ? extraDamageMods
-            .map((gm) => `+${gm.dice.diceString} ${gm.friendlySubtypeName || titleCase(gm.subType ?? "")}`)
-            .join(", ")
-        : undefined;
+    const damageMods = grantedMods.filter((gm) => gm.type === "damage" && gm.dice?.diceString);
+    const describeDamage = (mods: RawDdbAny[]) => mods.map((gm) => `+${gm.dice.diceString} ${gm.friendlySubtypeName || titleCase(gm.subType ?? "")}`).join(", ");
+    // A modifier with a `restriction` ("When you hit an Undead with this weapon") is not extra damage on every hit — kept apart so the
+    // damage calculator does not count it against every enemy.
+    const extraDamageMods = damageMods.filter((gm) => !gm.restriction);
+    const conditionalMods = damageMods.filter((gm) => gm.restriction);
+    const extraDamage = extraDamageMods.length > 0 ? describeDamage(extraDamageMods) : undefined;
+    const conditionalDamage = conditionalMods.length > 0 ? conditionalMods.map((gm) => `${describeDamage([gm])} (${String(gm.restriction).trim().replace(/\.$/, "")})`).join(", ") : undefined;
 
     const proficient = isProficientWithWeapon(weapon.type || weapon.name, weapon.categoryId, profSubtypes);
     const attackBonus = abilityMod + (proficient ? profBonus : 0) + magicBonus + (isRanged ? archeryAttackBonus : 0);
@@ -442,6 +443,7 @@ export function computeAttacks(data: RawDdbData, abilities: AbilityScores, profB
       ...(mastery ? { mastery } : {}),
       ...(weapon.categoryId === 1 ? { category: "Simple" } : weapon.categoryId === 2 ? { category: "Martial" } : {}),
       ...(extraDamage ? { extraDamage } : {}),
+      ...(conditionalDamage ? { conditionalDamage } : {}),
       ...(range ? { range } : {}),
       proficient,
       ...(weapon.type ? { weaponType: weapon.type } : {}),

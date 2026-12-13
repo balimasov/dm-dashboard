@@ -113,6 +113,7 @@ const attackSchema = z.object({
   mastery: z.string().optional(),
   category: z.enum(["Simple", "Martial"]).optional(),
   extraDamage: z.string().optional(),
+  conditionalDamage: z.string().optional(),
   range: z.string().optional(),
   proficient: z.boolean(),
   weaponType: z.string().optional(),

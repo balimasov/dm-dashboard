@@ -52,6 +52,17 @@ export const COMBAT_RULES: CombatRule[] = [
   { match: /^(Pole Strike|Dual Wielder|Crossbow Expert|Elemental Adept|Piercer: Puncture|Studied Attacks)$/, ruleset: "any", status: "unmodeled", reason: "an extra attack or a reroll that depends on the weapon in hand" },
   { match: /^(Defense|Dueling|Archery|Two-Weapon Fighting|Thrown Weapon Fighting|Unarmed Fighting.*|Protection|Interception|Blessed Warrior|Druidic Warrior|Fighting Style|Weapon Mastery( \(\d+\))?|Slasher.*|Piercer: Enhanced Critical|Reactive Strike|Shield Master|Shield Bash|Interpose Shield|Sharpshooter|Alert|Tough|Lucky|Tavern Brawler)$/, ruleset: "any", status: "ignored" },
 
+  // ---- Magic weapons whose own text changes how their extra damage works (matched by the weapon's name)
+  {
+    match: "Whisper of the Underdark",
+    appliesTo: "weapon",
+    ruleset: "any",
+    status: "modeled",
+    economy: "bonus",
+    effect: { kind: "weaponExtraOnce", save: { ability: "con", dc: 15 } },
+    hint: "Coat the blade with poison as a bonus action: the next hit deals its extra 2d10 Poison once, unless the target passes a DC 15 Constitution save.",
+  },
+
   // ---- Weapon mastery properties — they depend on targets and positions, so they are never counted.
   { match: /^(Cleave|Vex|Topple|Push|Nick|Slow|Sap|Graze)( \(.*\))?$/, ruleset: "2024", status: "positional", reason: "weapon mastery effect that depends on the enemies' positions" },
   { match: /^(Tactical Master.*|Open Hand Technique|Relentless Avenger|Soul of Vengeance|Charge Attack)$/, ruleset: "2024", status: "positional", reason: "pushes, trips or opportunity attacks that depend on positions" },
