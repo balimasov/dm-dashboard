@@ -1,93 +1,103 @@
-import { Attack, Character, Feature, Ruleset } from "@/lib/types";
+import { Attack, Character, EncounterResourceMode, Ruleset } from "@/lib/types";
 import { proficiencyBonus } from "@/lib/characterMath";
+import { COMBAT_RULES } from "./combatRuleCatalog";
+
+export { COMBAT_RULES };
 
 /** A number that depends on the character's sheet — flat and/or dice, each taken from a named formula. */
-export type Formula = number | "proficiency" | "rageBonus" | "level";
+export type Formula =
+  | number
+  | "proficiency"
+  | "rageBonus"
+  | "level"
+  | "spellModifier"
+  | "spellSaveDc"
+  /** A step function of the character level: `[[9, 1], [17, 2]]` is 0 below level 9, 1 from 9, 2 from 17. */
+  | { byLevel: Array<[number, number]> };
+
 export interface Quantity {
   flat?: Formula;
   dice?: { count: Formula; sides: number };
 }
 
-/** When an effect applies: which weapon it needs and which states must be active. */
+/** When an effect applies: which attack it needs, which spell the character must know, and which states must be active. */
 export interface Condition {
-  /** `heavy` = the weapon has the Heavy property; `melee-str` = a melee attack made with Strength. */
-  weapon?: "heavy" | "melee" | "melee-str";
+  /**
+   * `weapon` = the best damage is a weapon attack · `melee`/`melee-str`/`heavy`/`two-handed` narrow that weapon ·
+   * `spell-attack` = it is a spell attack roll (a cantrip) · `any-attack` = either of those two.
+   */
+  weapon?: "weapon" | "heavy" | "two-handed" | "melee" | "melee-str" | "spell-attack" | "any-attack";
   requires?: Array<"rage" | "recklessAttack">;
+  /** The character must know this spell. */
+  spell?: string;
+  /** A tracked resource with this name must have uses left (an untracked one counts as available). */
+  resource?: RegExp;
 }
 
 /**
- * What a feature does to the character's damage per turn, in a small typed
- * vocabulary. Every kind is something that can be forecast from dice
- * probabilities alone (hit chance, crit chance, advantage) — anything that
- * depends on where enemies stand is a `positional` rule instead and is listed
- * as "not counted".
+ * What a feature (or a spell) does to the character's damage per turn, in a
+ * small typed vocabulary. Every kind is something that can be forecast from
+ * dice probabilities alone (hit chance, crit chance, advantage, uses left) —
+ * anything that depends on where enemies stand is a `positional` rule instead
+ * and is listed as "not counted".
  */
 export type CombatEffect =
-  | { kind: "advantage"; on: "melee-str" }
+  | { kind: "advantage"; on: "melee-str" | "any-attack" | "spell-attack"; when?: Condition }
   | { kind: "damageOncePerTurn"; amount: Quantity; when?: Condition }
   | { kind: "damagePerHit"; amount: Quantity; when?: Condition }
   | { kind: "rerollWeaponDice" }
-  | { kind: "bonusAttackOnCrit"; when?: Condition };
+  | { kind: "bonusAttackOnCrit"; when?: Condition }
+  /** Weapon dice that roll low are lifted (2024 Great Weapon Fighting: a 1 or 2 counts as a 3). */
+  | { kind: "weaponDieFloor"; min: number; when?: Condition }
+  /** 2014 Great Weapon Fighting: a 1 or a 2 is rolled again once. */
+  | { kind: "weaponDieRerollLow"; upTo: number; when?: Condition }
+  /** The bonus action makes `total` unarmed strikes instead of one (Flurry of Blows), while the resource lasts. */
+  | { kind: "bonusAttacks"; total: number; resource?: RegExp }
+  /** Give up the advantage on one attack for extra damage on it (Brutal Strike). */
+  | { kind: "forgoAdvantage"; amount: Quantity }
+  /** Extra damage once per turn on a hit, spent from a limited pool (Arcane Jolt, Hurl Through Hell). */
+  | { kind: "limitedDamage"; amount: Quantity; uses: RegExp; defaultUses: number; save?: { ability: "str" | "dex" | "con" | "int" | "wis" | "cha"; dc: "spellSaveDc" }; when?: Condition };
 
 interface RuleBase {
-  /** The feature's exact name, or a pattern for a family ("Cleave (Greataxe)", "Cleave (Maul)"). */
+  /** The feature's (or spell's) exact name, or a pattern for a family ("Cleave (Greataxe)", "Cleave (Maul)"). */
   match: string | RegExp;
-  ruleset: Ruleset;
+  /** `any` = the same under both rulebooks. */
+  ruleset: Ruleset | "any";
+  /** What the name is matched against; features by default. */
+  appliesTo?: "feature" | "spell";
 }
 
 export type CombatRule =
-  | (RuleBase & { status: "modeled"; effect: CombatEffect; /** One line for the player: what this adds. */ hint: string })
+  | (RuleBase & {
+      status: "modeled";
+      effect: CombatEffect;
+      /** One line for the player: what this adds. */
+      hint: string;
+      /** A spell that needs concentration: only the best of these is counted, and casting it spends a slot unless it is free. */
+      concentration?: boolean;
+    })
   | (RuleBase & { status: "positional"; reason: string })
+  /** Adds damage, but in a way the calculator does not model yet — listed as "not counted". */
+  | (RuleBase & { status: "unmodeled"; reason: string })
   | (RuleBase & { status: "ignored" });
 
-/**
- * The catalog: what the calculator knows about damage-relevant features.
- * Code-defined (so it is versioned and tested); features the catalog does not
- * know are recorded as observations in the database at sync time (see
- * `observeFeatures` in `db.ts`) so a rule can be added for them.
- * Today only the 2024 rules are described.
- */
-export const COMBAT_RULES: CombatRule[] = [
-  // ---- Barbarian
-  { match: "Reckless Attack", ruleset: "2024", status: "modeled", effect: { kind: "advantage", on: "melee-str" }, hint: "Advantage on Strength attacks while attacking recklessly." },
-  {
-    match: "Frenzy",
-    ruleset: "2024",
-    status: "modeled",
-    effect: { kind: "damageOncePerTurn", amount: { dice: { count: "rageBonus", sides: 6 } }, when: { weapon: "melee-str", requires: ["rage", "recklessAttack"] } },
-    hint: "First target you hit each turn takes extra d6s (one per point of Rage damage) while you are Raging and Reckless.",
-  },
-  // ---- Great Weapon Master
-  {
-    match: "Heavy Weapon Mastery",
-    ruleset: "2024",
-    status: "modeled",
-    effect: { kind: "damageOncePerTurn", amount: { flat: "proficiency" }, when: { weapon: "heavy" } },
-    hint: "Extra damage equal to your proficiency bonus once per turn with a Heavy weapon.",
-  },
-  { match: "Hew", ruleset: "2024", status: "modeled", effect: { kind: "bonusAttackOnCrit", when: { weapon: "melee" } }, hint: "A critical hit gives a bonus-action attack (a kill does too, but kills are not forecast)." },
-  // ---- Savage Attacker (origin feat)
-  { match: "Savage Attacker", ruleset: "2024", status: "modeled", effect: { kind: "rerollWeaponDice" }, hint: "Once per turn roll a weapon's damage dice twice and keep the better roll." },
-  // ---- Weapon mastery properties — they depend on targets and positions, so they are never counted.
-  { match: /^(Cleave|Vex|Topple|Push|Nick|Slow|Sap|Graze)\b/, ruleset: "2024", status: "positional", reason: "weapon mastery effect that depends on the enemies' positions" },
-  // ---- Known features with no damage of their own (keeps "not counted" lists short)
-  { match: /^(Adrenaline Rush|Relentless Endurance|Rage \(Enter\)|Rage: Regain Expended Uses|Danger Sense|Fast Movement|Primal Knowledge|Unarmored Defense|Darkvision)$/, ruleset: "2024", status: "ignored" },
-];
+/** D&D Beyond writes ’ in names that the rulebook spells with '. */
+const plain = (name: string) => name.replace(/[’‘]/g, "'");
 
 function nameMatches(rule: CombatRule, name: string): boolean {
-  return typeof rule.match === "string" ? rule.match === name : rule.match.test(name);
+  const n = plain(name);
+  return typeof rule.match === "string" ? plain(rule.match) === n : rule.match.test(n);
 }
 
 /** The rule describing a feature of a given ruleset, if the catalog knows it. */
-export function findRule(name: string, ruleset: Ruleset): CombatRule | undefined {
-  return COMBAT_RULES.find((rule) => rule.ruleset === ruleset && nameMatches(rule, name));
+export function findRule(name: string, ruleset: Ruleset, appliesTo: "feature" | "spell" = "feature"): CombatRule | undefined {
+  return COMBAT_RULES.find((rule) => (rule.ruleset === ruleset || rule.ruleset === "any") && (rule.appliesTo ?? "feature") === appliesTo && nameMatches(rule, name));
 }
 
 /**
  * Which rules a character plays by. D&D Beyond tells us at sync time
  * (`Character.ruleset`); a sheet saved before that existed is recognized by a
- * feature only the 2024 books have, and anything else is treated as 2014 —
- * for which the catalog has no rules, so nothing is guessed.
+ * feature only the 2024 books have, and anything else is treated as 2014.
  */
 export function rulesetOf(character: Pick<Character, "ruleset" | "features">): Ruleset {
   if (character.ruleset) return character.ruleset;
@@ -95,19 +105,33 @@ export function rulesetOf(character: Pick<Character, "ruleset" | "features">): R
   return marked ? "2024" : "2014";
 }
 
+/** Where a matched rule comes from: a feature of the sheet or a known spell. */
+export interface RuleSource {
+  name: string;
+  /** "Class (Barbarian)", "Feat (Savage Attacker)"... — as the sheet says. */
+  source: string;
+}
+
 export interface MatchedRule {
-  feature: Feature;
+  feature: RuleSource;
   rule: CombatRule;
 }
 
-/** Every feature of the character that has a rule, paired with it. */
-export function matchRules(character: Pick<Character, "ruleset" | "features">): MatchedRule[] {
+/** Every feature and known spell of the character that has a rule, paired with it (once per name). */
+export function matchRules(character: Pick<Character, "ruleset" | "features"> & Partial<Pick<Character, "knownSpells">>): MatchedRule[] {
   const ruleset = rulesetOf(character);
   const out: MatchedRule[] = [];
-  for (const feature of character.features) {
-    const rule = findRule(feature.name, ruleset);
-    if (rule) out.push({ feature, rule });
-  }
+  const seen = new Set<string>();
+  const add = (name: string, source: string, appliesTo: "feature" | "spell") => {
+    const key = `${appliesTo}|${plain(name)}`;
+    if (seen.has(key)) return;
+    const rule = findRule(name, ruleset, appliesTo);
+    if (!rule) return;
+    seen.add(key);
+    out.push({ feature: { name, source }, rule });
+  };
+  for (const feature of character.features) add(feature.name, feature.source, "feature");
+  for (const spell of character.knownSpells ?? []) add(spell.name, spell.source, "spell");
   return out;
 }
 
@@ -116,30 +140,46 @@ export function matchRules(character: Pick<Character, "ruleset" | "features">): 
 
 export interface EffectContext {
   character: Character;
+  mode: EncounterResourceMode;
   /** The attack the routine was built from (null when the best damage is a cantrip). */
   attack: Attack | null;
+  /** Whether the best damage is an attack roll (a weapon or a spell attack) rather than a saving throw. */
+  isAttackRoll: boolean;
   /** Rage's flat damage right now (0 when not raging / no uses left). */
   rageBonus: number;
   /** Whether Reckless Attack's advantage is in effect for the chosen attack. */
   reckless: boolean;
 }
 
-export function formulaValue(formula: Formula, ctx: EffectContext): number {
+/** Uses left of the first tracked resource whose name matches (`null` when the sheet tracks none). */
+export function limitedUses(character: Pick<Character, "resources">, pattern: RegExp, mode: EncounterResourceMode): number | null {
+  const resource = character.resources.find((r) => pattern.test(plain(r.name)));
+  if (!resource) return null;
+  return mode === "rested" ? resource.max : resource.current;
+}
+
+export function formulaValue(formula: Formula, ctx: Pick<EffectContext, "character" | "rageBonus">): number {
   if (typeof formula === "number") return formula;
-  if (formula === "proficiency") return proficiencyBonus(ctx.character.level);
+  const level = ctx.character.level;
+  if (formula === "proficiency") return proficiencyBonus(level);
   if (formula === "rageBonus") return ctx.rageBonus;
-  return ctx.character.level;
+  if (formula === "level") return level;
+  if (formula === "spellModifier") return ctx.character.spellcasting?.modifier ?? 0;
+  if (formula === "spellSaveDc") return ctx.character.spellcasting?.saveDc ?? 0;
+  let value = 0;
+  for (const [from, v] of formula.byLevel) if (level >= from) value = v;
+  return value;
 }
 
 /** Expected value of a quantity (average of its dice plus its flat part). */
-export function quantityAverage(quantity: Quantity, ctx: EffectContext): number {
+export function quantityAverage(quantity: Quantity, ctx: Pick<EffectContext, "character" | "rageBonus">): number {
   const flat = quantity.flat === undefined ? 0 : formulaValue(quantity.flat, ctx);
   const dice = quantity.dice ? formulaValue(quantity.dice.count, ctx) * ((quantity.dice.sides + 1) / 2) : 0;
   return flat + dice;
 }
 
 /** A readable "2d6" / "+3" / "2d6+3" for the "where the numbers come from" table. */
-export function quantityText(quantity: Quantity, ctx: EffectContext): string {
+export function quantityText(quantity: Quantity, ctx: Pick<EffectContext, "character" | "rageBonus">): string {
   const parts: string[] = [];
   if (quantity.dice) parts.push(`${formulaValue(quantity.dice.count, ctx)}d${quantity.dice.sides}`);
   if (quantity.flat !== undefined) parts.push(`${formulaValue(quantity.flat, ctx)}`);
@@ -157,10 +197,20 @@ export function isMeleeStrength(attack: Attack | null, character: Character): bo
 /** Does `when` hold for the chosen attack and the character's current states? */
 export function conditionHolds(when: Condition | undefined, ctx: EffectContext): boolean {
   if (!when) return true;
-  if (when.weapon === "heavy" && !hasProperty(ctx.attack, "Heavy")) return false;
-  if (when.weapon === "melee" && ctx.attack?.attackType !== "melee") return false;
-  if (when.weapon === "melee-str" && !isMeleeStrength(ctx.attack, ctx.character)) return false;
+  const weapon = when.weapon;
+  if (weapon === "weapon" && !ctx.attack) return false;
+  if (weapon === "heavy" && !hasProperty(ctx.attack, "Heavy")) return false;
+  if (weapon === "two-handed" && !(hasProperty(ctx.attack, "Two-Handed") || hasProperty(ctx.attack, "Heavy"))) return false;
+  if (weapon === "melee" && ctx.attack?.attackType !== "melee") return false;
+  if (weapon === "melee-str" && !isMeleeStrength(ctx.attack, ctx.character)) return false;
+  if (weapon === "spell-attack" && (ctx.attack || !ctx.isAttackRoll)) return false;
+  if (weapon === "any-attack" && !ctx.isAttackRoll) return false;
   if (when.requires?.includes("rage") && ctx.rageBonus <= 0) return false;
   if (when.requires?.includes("recklessAttack") && !ctx.reckless) return false;
+  if (when.spell && !ctx.character.knownSpells.some((s) => plain(s.name) === plain(when.spell!))) return false;
+  if (when.resource) {
+    const uses = limitedUses(ctx.character, when.resource, ctx.mode);
+    if (uses !== null && uses <= 0) return false;
+  }
   return true;
 }

@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { demoCharacters } from "@/lib/mockData";
 import { COMBAT_RULES, findRule, matchRules, rulesetOf } from "./combatRules";
 import { expectedBestOfTwo } from "./dice";
-import { makeCharacter, makeFeature } from "./encounterTestUtils";
+import { makeCharacter, makeFeature, makeSpell } from "./encounterTestUtils";
 
 describe("rulesetOf", () => {
   test("a synced ruleset wins", () => {
@@ -31,6 +31,33 @@ describe("catalog", () => {
     const ragnar = demoCharacters.find((c) => c.name.startsWith("Ragnar"))!;
     const names = matchRules(ragnar).map((m) => m.feature.name);
     expect(names).toEqual(expect.arrayContaining(["Reckless Attack", "Frenzy", "Heavy Weapon Mastery", "Savage Attacker", "Hew"]));
+  });
+
+  test("spell riders are looked up as spells, in either ruleset; ’ and ' are the same letter", () => {
+    expect(findRule("Hex", "2014", "spell")?.status).toBe("modeled");
+    expect(findRule("Hunter’s Mark", "2024", "spell")?.status).toBe("modeled");
+    expect(findRule("Hex", "2024", "feature")).toBeUndefined();
+  });
+
+  test("the same feature name can carry a different rule per rulebook (Great Weapon Fighting)", () => {
+    const kind = (ruleset: "2014" | "2024") => {
+      const rule = findRule("Great Weapon Fighting", ruleset);
+      return rule?.status === "modeled" ? rule.effect.kind : undefined;
+    };
+    expect(kind("2014")).toBe("weaponDieRerollLow");
+    expect(kind("2024")).toBe("weaponDieFloor");
+  });
+
+  test("a known spell is matched like a feature; a name is matched once", () => {
+    const c = makeCharacter({ ruleset: "2024", features: [makeFeature("Slow Fall"), makeFeature("Slow Fall")], knownSpells: [makeSpell({ name: "Hex", level: 1 })] });
+    const matched = matchRules(c).map((m) => m.feature.name);
+    expect(matched).toContain("Hex");
+    expect(matched.filter((n) => n === "Slow Fall")).toHaveLength(1);
+  });
+
+  test("Slow Fall is not the Slow weapon mastery", () => {
+    expect(findRule("Slow Fall", "2024")?.status).toBe("ignored");
+    expect(findRule("Slow (Club)", "2024")?.status).toBe("positional");
   });
 
   test("a character with no known features matches nothing", () => {

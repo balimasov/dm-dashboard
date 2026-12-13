@@ -1,0 +1,176 @@
+import { describe, expect, test } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { parseDdbCharacter } from "../ddbParser";
+import { Character } from "../types";
+import { characterDamage } from "./characterDamage";
+import { DamageContext } from "./damageContext";
+import { makeAttack, makeCharacter, makeFeature, makeSpell } from "./encounterTestUtils";
+
+const FIXTURES = path.join(__dirname, "../__fixtures__");
+const ctx: DamageContext = { armorClass: 17, saveBonus: () => 3, areaTargets: 3 };
+
+function load(name: string): Character {
+  const raw = JSON.parse(fs.readFileSync(path.join(FIXTURES, `${name}.json`), "utf8"));
+  return parseDdbCharacter(raw, { id: "x", campaignId: "x", name: "" } as unknown as Character);
+}
+
+const sourceLabels = (c: Character) => characterDamage(c, ctx, "rested", 5).sources.map((s) => s.label);
+
+// The real level-20 exports of every class. The ranges are loose on purpose: they catch a class falling back to
+// "weapon only" (the old Paladin 11, Ranger 12) or a feature counted twice, not a change of a point or two.
+describe("every class at level 20, from real D&D Beyond exports", () => {
+  const classes = [
+    "artificer-battle-smith-20",
+    "barbarian-path-of-the-wild-heart-20",
+    "bard-college-of-valor-20",
+    "cleric-life-domain-20",
+    "druid-circle-of-the-moon-20",
+    "fighter-eldritch-knight-20",
+    "monk-warrior-open-hand-20",
+    "paladin-oath-of-vengeance-20",
+    "ranger-beast-master-20",
+    "rogue-arcane-trickster-20",
+    "sorcerer-draconic-sorcery-20",
+    "warlock-fiend-patron-20",
+    "wizard-diviner-20",
+  ];
+
+  test.each(classes)("%s: finite figures, and the rows add up to the headline numbers", (name) => {
+    const d = characterDamage(load(name), ctx, "rested", 5);
+    expect(d.standard).toBeGreaterThan(5);
+    for (const value of [d.standard, d.perRound, d.opening, ...d.schedule]) expect(Number.isFinite(value)).toBe(true);
+    const sum = (f: "standard" | "perRound" | "opening") => d.sources.reduce((t, x) => t + x[f], 0);
+    expect(sum("standard")).toBeCloseTo(d.standard, 1);
+    expect(sum("perRound")).toBeCloseTo(d.perRound, 1);
+    expect(sum("opening")).toBeCloseTo(d.opening, 1);
+    expect(d.sources.some((s) => s.label === "Manual correction")).toBe(false);
+  });
+
+  test("Barbarian: Reckless Attack, Frenzy-less Wild Heart, and Brutal Strike trading advantage for 2d10", () => {
+    const d = characterDamage(load("barbarian-path-of-the-wild-heart-20"), ctx, "rested", 5);
+    expect(d.standard).toBeGreaterThan(38);
+    expect(d.standard).toBeLessThan(48);
+    expect(d.sources.map((s) => s.label)).toContain("Brutal Strike");
+  });
+
+  test("Paladin: Radiant Strikes, Hunter's Mark and Divine Smite on top of the weapon (was ~11)", () => {
+    const labels = sourceLabels(load("paladin-oath-of-vengeance-20"));
+    expect(labels).toEqual(expect.arrayContaining(["Radiant Strikes", "Hunter's Mark"]));
+    expect(labels.some((l) => l.startsWith("Divine Smite"))).toBe(true);
+    const d = characterDamage(load("paladin-oath-of-vengeance-20"), ctx, "rested", 5);
+    expect(d.standard).toBeGreaterThan(24);
+    expect(d.standard).toBeLessThan(36);
+  });
+
+  test("Ranger: Hunter's Mark with Foe Slayer and Precise Hunter's advantage on the best attack (was ~13)", () => {
+    const d = characterDamage(load("ranger-beast-master-20"), ctx, "rested", 5);
+    expect(d.sources.map((s) => s.label)).toEqual(expect.arrayContaining(["Hunter's Mark", "Foe Slayer"]));
+    expect(d.routine?.advantage).toBe("advantage");
+    expect(d.standard).toBeGreaterThan(20);
+    expect(d.standard).toBeLessThan(32);
+  });
+
+  test("Rogue: Sneak Attack rides a weapon attack, never a Fire Bolt", () => {
+    const d = characterDamage(load("rogue-arcane-trickster-20"), ctx, "rested", 5);
+    expect(d.routineLabel).not.toMatch(/Fire Bolt|Shocking Grasp/);
+    expect(d.sources.map((s) => s.label)).toContain("Sneak Attack");
+    expect(d.standard).toBeGreaterThan(22);
+  });
+
+  test("Monk: Flurry of Blows (3 strikes with Heightened Focus) while Focus Points last", () => {
+    const monk = load("monk-warrior-open-hand-20");
+    expect(characterDamage(monk, ctx, "rested", 5).routine?.attacks).toBe(5);
+    const spent = { ...monk, resources: monk.resources.map((r) => (/^Focus Points/.test(r.name) ? { ...r, current: 0 } : r)) };
+    expect(characterDamage(spent, ctx, "current", 5).routine?.attacks).toBe(3);
+  });
+
+  test("Warlock: Hex on every Eldritch Blast beam holds concentration, so no concentration spell is cast; Hurl Through Hell lands in round 1", () => {
+    const d = characterDamage(load("warlock-fiend-patron-20"), ctx, "rested", 5);
+    expect(d.routine?.attacks).toBe(4);
+    expect(d.sources.map((s) => s.label)).toEqual(expect.arrayContaining(["Hex", "Hurl Through Hell"]));
+    expect(d.sources.some((s) => /Insect Plague|Witch Bolt|Vampiric/.test(s.label))).toBe(false);
+  });
+
+  test("Cleric: the saving-throw cantrip has its own row, and a zone spell keeps paying after the cast round", () => {
+    const d = characterDamage(load("cleric-life-domain-20"), ctx, "rested", 5);
+    expect(d.sources[0].label).toBe("Toll the Dead");
+    expect(d.sources[0].standard).toBeCloseTo(d.standard, 5);
+    expect(d.schedule[3]).toBeGreaterThan(d.standard * 3);
+  });
+
+  test("Sorcerer: Innate Sorcery gives advantage on the spell attack", () => {
+    expect(characterDamage(load("sorcerer-draconic-sorcery-20"), ctx, "rested", 5).routine?.advantage).toBe("advantage");
+  });
+
+  test("Wizard: Magic Missile is cast at the highest slot, one more dart per level", () => {
+    const d = characterDamage(load("wizard-diviner-20"), ctx, "rested", 5);
+    expect(d.sources.some((s) => s.label === "Magic Missile (level 9 slot)")).toBe(true);
+    expect(d.opening).toBeGreaterThan(d.standard + 15);
+  });
+
+  test("things that cannot be forecast are listed as not counted, not silently dropped", () => {
+    expect(characterDamage(load("ranger-beast-master-20"), ctx, "rested", 5).gaps.join(" ")).toMatch(/primal companion/);
+    expect(characterDamage(load("sorcerer-draconic-sorcery-20"), ctx, "rested", 5).gaps.join(" ")).toMatch(/Metamagic/);
+    expect(characterDamage(load("artificer-battle-smith-20"), ctx, "rested", 5).gaps.join(" ")).toMatch(/Steel Defender/);
+  });
+});
+
+describe("spells grow with the slot they are cast with", () => {
+  const fireball = makeSpell({ id: "fb", name: "Fireball", level: 3, effect: "8d6", effectType: "Fire", hitOrDc: "DC 15 DEX", isAreaEffect: true });
+  const wizard = (slotLevel: number) => makeCharacter({ className: "Wizard", level: 17, knownSpells: [fireball], spellSlots: [{ level: slotLevel, current: 1, max: 1 }] });
+  const solo = { ...ctx, areaTargets: 1 };
+
+  test("a 5th-level slot adds 2d6 to Fireball", () => {
+    const at3 = characterDamage(wizard(3), solo, "rested", 3);
+    const at5 = characterDamage(wizard(5), solo, "rested", 3);
+    // 8d6 → 10d6 is 25% more damage, whatever the save does to it.
+    expect(at5.opening / at3.opening).toBeCloseTo(1.25, 2);
+  });
+
+  test("Witch Bolt is cast once and then repeats on the action while that beats the basic attack", () => {
+    const witchBolt = makeSpell({ id: "wb", name: "Witch Bolt", level: 1, effect: "2d12", effectType: "Lightning", hitOrDc: "+7", isConcentration: true });
+    const caster = makeCharacter({ className: "Warlock", level: 5, attacks: [], knownSpells: [witchBolt, makeSpell({ name: "Chill Touch", level: 0, effect: "1d8", effectType: "Necrotic", hitOrDc: "+7" })], spellSlots: [{ level: 3, current: 2, max: 2 }] });
+    const d = characterDamage(caster, ctx, "rested", 5);
+    // The 3rd-level slot makes the repeat 3d12 — far above a 1d8 cantrip — so it fills the later rounds with no more slots.
+    expect(d.schedule[3]).toBeGreaterThan(d.standard + 10);
+    expect(d.sources.some((s) => s.label.startsWith("Witch Bolt"))).toBe(true);
+  });
+});
+
+describe("new effect kinds", () => {
+  test("Great Weapon Fighting lifts a 1 or 2 to a 3 on two-handed weapons only (+0.5 per d6)", () => {
+    const greatsword = makeAttack({ name: "Greatsword", attackBonus: 9, damage: "2d6 +3", properties: ["Heavy", "Two-Handed"] });
+    const sword = makeAttack({ name: "Longsword", attackBonus: 9, damage: "2d6 +3", properties: [] });
+    const withStyle = [makeFeature("Great Weapon Fighting", { source: "Class (Fighting Style)" })];
+    const two = characterDamage(makeCharacter({ ruleset: "2024", attacks: [greatsword], features: withStyle }), ctx, "rested", 3);
+    const one = characterDamage(makeCharacter({ ruleset: "2024", attacks: [sword], features: withStyle }), ctx, "rested", 3);
+    const row = two.sources.find((s) => s.label === "Great Weapon Fighting");
+    // Each d6 averages 4 instead of 3.5 (+0.5); two dice, one attack, 65% to hit AC 17 with +9.
+    expect(row?.standard).toBeCloseTo(2 * 0.5 * 0.65, 3);
+    expect(one.sources.some((s) => s.label === "Great Weapon Fighting")).toBe(false);
+  });
+
+  test("a spell attack never gets Sneak Attack", () => {
+    const rogue = makeCharacter({ className: "Rogue", level: 11, features: [makeFeature("Sneak Attack")], knownSpells: [makeSpell({ name: "Fire Bolt", level: 0, effect: "3d10", effectType: "Fire", hitOrDc: "+9" })], attacks: [makeAttack({ name: "Mace", attackBonus: 3, damage: "1d6 +1", properties: [] })] });
+    const d = characterDamage(rogue, ctx, "rested", 3);
+    expect(d.routineLabel).toBe("Fire Bolt");
+    expect(d.sources.some((s) => s.label === "Sneak Attack")).toBe(false);
+  });
+
+  test("Hex is a concentration spell: it adds its die to every hit and costs the smallest slot", () => {
+    const hex = makeSpell({ id: "hex", name: "Hex", level: 1, effect: "1d6", effectType: "Necrotic", isConcentration: true });
+    const base = makeCharacter({ className: "Warlock", level: 5, attacks: [makeAttack({ attackBonus: 7, damage: "1d8 +4" })], spellSlots: [{ level: 3, current: 2, max: 2 }] });
+    const plain = characterDamage(base, ctx, "rested", 3);
+    const hexed = characterDamage({ ...base, knownSpells: [hex] }, ctx, "rested", 3);
+    expect(hexed.standard).toBeGreaterThan(plain.standard + 1);
+    expect(hexed.sources.some((s) => s.label === "Hex")).toBe(true);
+  });
+
+  test("a limited-use rider (Hurl Through Hell, one use) lands in round 1 only", () => {
+    const warlock = makeCharacter({ ruleset: "2024", className: "Warlock", level: 14, features: [makeFeature("Hurl Through Hell")], attacks: [makeAttack({ attackBonus: 9, damage: "1d8 +4" })], spellcasting: { modifier: 4, attack: 10, saveDc: 18 } });
+    const d = characterDamage(warlock, ctx, "rested", 5);
+    expect(d.schedule[0]).toBeGreaterThan(d.standard + 15);
+    expect(d.schedule[1]).toBeCloseTo(d.standard, 5);
+  });
+});

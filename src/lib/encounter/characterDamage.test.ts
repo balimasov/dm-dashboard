@@ -75,7 +75,7 @@ describe("class features", () => {
   });
 
   test("Sneak Attack adds ceil(level/2)d6 weighted by the chance that at least one attack hits", () => {
-    const attacks = [makeAttack({ name: "Rapier", attackBonus: 7, damage: "1d8 +4" })];
+    const attacks = [makeAttack({ name: "Rapier", attackBonus: 7, damage: "1d8 +4", properties: ["Finesse"] })];
     const plain = characterDamage(makeCharacter({ className: "Rogue", level: 5, attacks }), ctx, "rested", 3);
     const rogue = characterDamage(makeCharacter({ className: "Rogue", level: 5, attacks, features: [makeFeature("Sneak Attack")] }), ctx, "rested", 3);
     const pHit = routineDamageHit(rogue.routine!);
