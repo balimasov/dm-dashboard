@@ -31,10 +31,6 @@ export interface EncounterAllySetup {
   included: boolean;
   /** Manual correction of the derived attack routine, e.g. a feature the sheet's data can't express. */
   attack?: AttackRoutineOverride;
-  /** Manual per-round damage with every resource available — replaces the derived figure when set. */
-  sustainedDamage?: number;
-  /** Manual opening-round damage with every resource available — replaces the derived figure when set. */
-  openingDamage?: number;
 }
 
 /**

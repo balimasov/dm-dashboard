@@ -10,6 +10,7 @@ import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
 import { MUTED_LABEL_CLS } from "@/components/ui/typography";
 import { DMG_LABELS } from "./damageLabels";
+import { InfoLabel } from "./InfoLabel";
 import { num } from "./format";
 import { TD, TH, TH_LEFT } from "./CombatantTable";
 
@@ -112,13 +113,6 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
   return (
     <div className={`${DIM_ROW_CARD_CLS} p-3`}>
       <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Where the damage numbers come from</h4>
-      <ul className={`mb-3 space-y-0.5 ${MUTED_LABEL_CLS}`}>
-        {FIGURES.map((f) => (
-          <li key={f}>
-            <b className="font-semibold text-slate-300">{DMG_LABELS[f].label}</b> — {DMG_LABELS[f].description}
-          </li>
-        ))}
-      </ul>
       {sources.length === 0 ? (
         <p className={MUTED_LABEL_CLS}>No structured damage to break down — set the figures by hand.</p>
       ) : (
@@ -129,7 +123,7 @@ export function DamageSources({ sources, count = 1, ledger, character, creature 
                 <th className={TH_LEFT}>Source</th>
                 {FIGURES.map((f) => (
                   <th key={f} className={TH}>
-                    {DMG_LABELS[f].label}
+                    <InfoLabel label={DMG_LABELS[f].label} description={DMG_LABELS[f].description} />
                   </th>
                 ))}
               </tr>

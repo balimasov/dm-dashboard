@@ -174,16 +174,6 @@ describe("gaps and overrides", () => {
     const d = characterDamage(makeCharacter({ knownSpells: [makeSpell({ name: "Fireball", level: 3 })] }), ctx, "rested", 3);
     expect(d.gaps.join(" ")).toMatch(/re-sync/);
   });
-
-  test("manual per-round and opening figures replace the derived ones at full resources", () => {
-    const base = makeCharacter({ attacks: [makeAttack()] });
-    const d = characterDamage(base, ctx, "rested", 4, { included: true, sustainedDamage: 30, openingDamage: 50 });
-    expect(d.openingFull).toBe(50);
-    expect(d.perRoundFull).toBe(30);
-    expect(d.opening).toBe(50);
-    expect(d.schedule[0]).toBe(50);
-    expect((d.schedule[0] + d.schedule[1] + d.schedule[2] + d.schedule[3]) / 4).toBeCloseTo(30, 5);
-  });
 });
 
 describe("resourcePercent", () => {

@@ -611,7 +611,7 @@ describe("encounterUpdateSchema", () => {
       name: "Ford",
       targetRounds: 4,
       resourceMode: "rested",
-      allies: { "char-1": { included: false, attack: { attackBonus: 9, advantage: "advantage" }, sustainedDamage: 20 } },
+      allies: { "char-1": { included: false, attack: { attackBonus: 9, advantage: "advantage" } } },
       enemies: { "cr-1": enemy },
     });
     expect(result.success).toBe(true);

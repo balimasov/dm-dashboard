@@ -123,3 +123,24 @@ describe("creatures get the same ledger", () => {
     expect(ledgerViolations(d.ledger!, creatureEconomy(0))).toEqual([]);
   });
 });
+
+describe("the rows of the table always add up to the figures — there is no manual figure left to absorb a mistake", () => {
+  const names = [
+    "artificer-battle-smith-20", "barbarian-path-of-the-wild-heart-20", "bard-college-of-valor-20", "cleric-life-domain-20", "druid-circle-of-the-moon-20",
+    "fighter-eldritch-knight-20", "monk-warrior-open-hand-20", "paladin-oath-of-vengeance-20", "ranger-beast-master-20", "rogue-arcane-trickster-20",
+    "sorcerer-draconic-sorcery-20", "warlock-fiend-patron-20", "wizard-diviner-20", "alor-fighter-two-weapons-6", "lilith-paladin-two-weapons-6",
+  ];
+  test.each(names)("%s: sum of rows = standard / avg round / burst, resting or not, over any target length", (name) => {
+    const c = load(name);
+    for (const mode of ["rested", "current"] as const) {
+      for (const rounds of [1, 2, 4, 6]) {
+        const d = characterDamage(c, ctx, mode, rounds);
+        const sum = (f: "standard" | "perRound" | "opening") => d.sources.reduce((t, s) => t + s[f], 0);
+        expect(sum("standard"), `${mode}/${rounds}`).toBeCloseTo(d.standard, 4);
+        expect(sum("perRound"), `${mode}/${rounds}`).toBeCloseTo(d.perRound, 4);
+        expect(sum("opening"), `${mode}/${rounds}`).toBeCloseTo(d.opening, 4);
+        expect(d.sources.some((s) => s.label === "Manual correction")).toBe(false);
+      }
+    }
+  });
+});

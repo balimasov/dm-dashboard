@@ -404,8 +404,6 @@ const attackRoutineOverrideSchema = z.object({
 const encounterAllySetupSchema = z.object({
   included: z.boolean(),
   attack: attackRoutineOverrideSchema.optional(),
-  sustainedDamage: z.number().min(0).max(10000).optional(),
-  openingDamage: z.number().min(0).max(10000).optional(),
 });
 
 const encounterEnemySetupSchema = z.object({

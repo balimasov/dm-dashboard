@@ -62,9 +62,6 @@ export interface CreatureDamageOptions {
   attack?: AttackRoutineOverride;
   /** Multiplies every figure (an enemy's "damage ×" tweak); 1 when absent. */
   damageMultiplier?: number;
-  /** Manual per-round / opening figures with every resource available. */
-  sustainedDamage?: number;
-  openingDamage?: number;
 }
 
 /**
@@ -185,10 +182,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   for (const t of creature.traits) for (const roll of t.attack?.damage ?? []) if (roll.damageType) types.add(roll.damageType.toLowerCase());
   for (const s of saves) for (const type of s.types) types.add(type);
 
-  let sustainedFull = perRound * multiplier;
-  let openingFull = opening * multiplier;
-  if (options.sustainedDamage !== undefined) sustainedFull = options.sustainedDamage;
-  if (options.openingDamage !== undefined) openingFull = options.openingDamage;
+  const sustainedFull = perRound * multiplier;
+  const openingFull = opening * multiplier;
   // A creature has no tracked resources: round 1 is the opening figure, every later round the steady one.
   const schedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => (r === 0 ? openingFull : sustainedFull));
 
@@ -262,9 +257,6 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {
     sources.push({ label: `Damage ×${Math.round(multiplier * 100) / 100}`, detail: "Your damage change for this encounter", standard: sumOf("standard") * (multiplier - 1), perRound: sumOf("perRound") * (multiplier - 1), opening: sumOf("opening") * (multiplier - 1) });
-  }
-  if (Math.abs(sumOf("perRound") - sustainedFull) > 0.05 || Math.abs(sumOf("opening") - openingFull) > 0.05) {
-    sources.push({ label: "Manual correction", detail: "Your figure for this encounter replaces the derived one", standard: 0, perRound: sustainedFull - sumOf("perRound"), opening: openingFull - sumOf("opening") });
   }
 
   return {

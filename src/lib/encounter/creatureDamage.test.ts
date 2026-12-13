@@ -178,10 +178,11 @@ describe("damage sources", () => {
     expect(row!.opening).toBeGreaterThan(row!.perRound);
   });
 
-  test("a damage multiplier and a manual figure show up as their own rows and keep the sums exact", () => {
-    const d = creatureDamage(makeCreature({ traits: [claw] }), ctx, { damageMultiplier: 1.5, sustainedDamage: 30 });
-    expect(d.sources.map((s) => s.label)).toEqual(expect.arrayContaining(["Damage ×1.5", "Manual correction"]));
-    expect(totals(d).perRound).toBeCloseTo(30, 5);
+  test("a damage multiplier shows up as its own row and keeps the sums exact", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw] }), ctx, { damageMultiplier: 1.5 });
+    expect(d.sources.map((s) => s.label)).toContain("Damage ×1.5");
+    expect(totals(d).perRound).toBeCloseTo(d.perRound, 5);
+    expect(totals(d).opening).toBeCloseTo(d.opening, 5);
   });
 });
 

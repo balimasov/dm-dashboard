@@ -241,12 +241,12 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         maxHp: c.combat.maxHp,
         ac: c.combat.ac,
         resourcePercent: resourcePercent(c),
-        overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
+        overridden: Boolean(setup.attack),
       };
     }),
     ...allyCreatures.map((c): AllyRow => {
       const setup = allySetupFor(encounter, c.id);
-      const damage = creatureDamage(c, enemyContext, { attack: setup.attack, sustainedDamage: setup.sustainedDamage, openingDamage: setup.openingDamage });
+      const damage = creatureDamage(c, enemyContext, { attack: setup.attack });
       return {
         ...damage,
         id: c.id,
@@ -262,7 +262,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         resourcePercent: 100,
         xp: allyXp(c),
         cr: normalizeCr(c.challengeRating),
-        overridden: Boolean(setup.attack || setup.sustainedDamage !== undefined || setup.openingDamage !== undefined),
+        overridden: Boolean(setup.attack),
       };
     }),
   ];

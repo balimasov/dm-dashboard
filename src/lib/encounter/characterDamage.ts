@@ -758,36 +758,13 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
   const attacks = core?.attacks ?? 1;
 
   const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, critChance, attacks, limited, reserveSlot, concentrating, bonusBudget);
-  let currentSchedule = current.values;
+  const currentSchedule = current.values;
   const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, critChance, attacks, limited, reserveSlot, concentrating, bonusBudget).values;
 
-  let opening = currentSchedule[0];
-  let perRound = mean(currentSchedule.slice(0, len));
-  let openingFull = fullSchedule[0];
-  let perRoundFull = mean(fullSchedule.slice(0, len));
-
-  // A manual figure replaces the derived one at full resources; in "current" mode it is scaled by the same
-  // share of the derived extra damage that is still available, so a spent character still shows lower.
-  const scale = (derivedCurrent: number, derivedFull: number, manual: number) => {
-    const span = derivedFull - standard;
-    const ratio = span > 1e-9 ? Math.min(1, Math.max(0, (derivedCurrent - standard) / span)) : 1;
-    return standard + (manual - standard) * ratio;
-  };
-  if (setup?.sustainedDamage !== undefined) {
-    perRound = scale(perRound, perRoundFull, setup.sustainedDamage);
-    perRoundFull = setup.sustainedDamage;
-  }
-  if (setup?.openingDamage !== undefined) {
-    opening = scale(opening, openingFull, setup.openingDamage);
-    openingFull = setup.openingDamage;
-  }
-
-  // After a manual correction there is no per-round resource plan to follow: round 1 is the opening figure and
-  // every later round is the constant that makes the average over the target length equal the per-round figure.
-  if (setup?.sustainedDamage !== undefined || setup?.openingDamage !== undefined) {
-    const later = len > 1 ? Math.max(0, (perRound * len - opening) / (len - 1)) : perRound;
-    currentSchedule = Array.from({ length: FORECAST_ROUNDS }, (_, r) => (r === 0 ? opening : later));
-  }
+  const opening = currentSchedule[0];
+  const perRound = mean(currentSchedule.slice(0, len));
+  const openingFull = fullSchedule[0];
+  const perRoundFull = mean(fullSchedule.slice(0, len));
 
   const weaponHit = routine ? damagePerHit(routine) : 0;
   const damaging = dedupe(c.knownSpells).filter((s) => spellDice(s));
@@ -934,11 +911,6 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       opening: entry.first,
     });
   }
-  const sum = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
-  if (Math.abs(sum("perRound") - perRound) > 0.05 || Math.abs(sum("opening") - opening) > 0.05) {
-    sources.push({ label: "Manual correction", detail: "Your figure for this encounter replaces the derived one", standard: 0, perRound: perRound - sum("perRound"), opening: opening - sum("opening") });
-  }
-
   // ---- Turn ledger: what each round spends, so a double-booked bonus action or reaction is visible (and caught by the tests).
   const ledger: TurnLedger[] = Array.from({ length: Math.min(FORECAST_ROUNDS, Math.max(len, 3)) }, (_, r) => {
     const action: string[] = [];

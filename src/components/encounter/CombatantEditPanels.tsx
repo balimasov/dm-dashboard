@@ -27,7 +27,6 @@ function Gaps({ gaps }: { gaps: string[] }) {
   );
 }
 
-const whole = (value: number) => Math.round(value);
 
 /** Manual corrections for a character, NPC or companion: the per-round / opening figures at full resources, and the attack routine. */
 export function AllyEditPanel({
@@ -47,12 +46,6 @@ export function AllyEditPanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
-        <Labeled label="Avg-round damage (full resources)">
-          <NumberInput value={whole(row.perRoundFull)} min={0} max={10000} className={`${inputCls} w-24`} onChange={(sustainedDamage) => onChange({ sustainedDamage })} />
-        </Labeled>
-        <Labeled label="Burst damage (full resources)">
-          <NumberInput value={whole(row.openingFull)} min={0} max={10000} className={`${inputCls} w-24`} onChange={(openingDamage) => onChange({ openingDamage })} />
-        </Labeled>
         {row.overridden && (
           <>
             <Button variant="ghost" className="px-2 py-1 text-xs" onClick={onReset}>
