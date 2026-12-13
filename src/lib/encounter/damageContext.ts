@@ -53,8 +53,8 @@ export interface TurnLedger {
  */
 export interface DamageSource {
   label: string;
-  /** The sheet entry this row comes from, so the table can show the app's own hint for it (a weapon's, a spell's or a feature's). */
-  ref?: { kind: "weapon" | "spell" | "feature"; name: string };
+  /** The sheet entry this row comes from, so the table can show the app's own hint for it: a weapon's, a spell's or a feature's on a character, or an action/trait of a creature's stat block. */
+  ref?: { kind: "weapon" | "spell" | "feature" | "trait"; name: string };
   /** How the number is reached, always in the same three parts — see `DamageCalc`. */
   calc?: DamageCalc;
   /** One extra sentence a DM needs beside the numbers (what costs the bonus action, why a use is skipped…). */

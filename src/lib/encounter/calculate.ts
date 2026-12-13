@@ -22,6 +22,8 @@ export interface AllyRow extends RowBase {
   kind: AllyKind;
   /** e.g. "Elf Paladin 5" or the creature type. */
   subtitle: string;
+  /** The stat block, for an NPC or companion — so the damage table can show the same hint for each of its actions as its card does. */
+  creature?: Creature;
   /** The sheet itself, for a player character — so the damage table can show the app's own hint for each weapon, spell and feature in it. */
   character?: Character;
   level?: number;
@@ -36,6 +38,8 @@ export interface AllyRow extends RowBase {
 }
 
 export interface EnemyRow extends RowBase {
+  /** The stat block, so the damage table can show the same hint for each action as its card does. */
+  creature: Creature;
   count: number;
   /** Effective challenge rating after the DM's override (undefined when the creature has none). */
   cr?: string;
@@ -247,6 +251,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
         ...damage,
         id: c.id,
         kind: c.category === "npc" ? "npc" : "companion",
+        creature: c,
         name: c.name,
         subtitle: [c.size, c.creatureType].filter(Boolean).join(" ") || c.templateName,
         avatarUrl: c.avatarUrl,
@@ -270,6 +275,7 @@ export function calculateEncounter({ encounter, characters, creatures }: Calcula
     return {
       ...damage,
       id: creature.id,
+      creature,
       name: creature.name,
       avatarUrl: creature.avatarUrl,
       included: setup.included,

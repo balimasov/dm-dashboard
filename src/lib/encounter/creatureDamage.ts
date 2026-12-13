@@ -266,9 +266,8 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
     }
   }
 
-  const bonusAttack = bonusAttacks
-    .map((t) => routineDamage(attackRoutine(t.attack!, 1).routine, ctx.armorClass))
-    .sort((a, b) => b - a)[0] ?? 0;
+  const bonusAttackRanked = bonusAttacks.map((t) => ({ trait: t, damage: routineDamage(attackRoutine(t.attack!, 1).routine, ctx.armorClass) })).sort((a, b) => b.damage - a.damage);
+  const bonusAttack = bonusAttackRanked[0]?.damage ?? 0;
 
   // A save-based action belongs to one economy slot: the action, the bonus action, or the legendary list — never mixed.
   const saveOf = (groups: Array<CreatureTrait["group"]>) =>
@@ -328,9 +327,12 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
 
   // ---- Where the numbers come from, row by row; they add up to standard / perRound / opening before the multiplier.
   const sources: DamageSource[] = [];
+  // The row of the basic attack points at the Multiattack text when it is a multiattack, else at the single attack it uses.
+  const attackRef: DamageSource["ref"] = plan && !options.attack && multiattack ? { kind: "trait", name: multiattack.name } : bestSingle ? { kind: "trait", name: bestSingle.trait.name } : undefined;
+  const legendaryTrait = creature.traits.find((t) => /^legendary actions/i.test(t.name));
   const useSave = unlimitedSave !== undefined && unlimitedSave.total > attackDamage;
   if (useSave && unlimitedSave) {
-    sources.push({ label: unlimitedSave.name, economy: "action", calc: unlimitedSave.calc, detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
+    sources.push({ label: unlimitedSave.name, ref: { kind: "trait", name: unlimitedSave.name }, economy: "action", calc: unlimitedSave.calc, detail: unlimitedSave.detail, standard: unlimitedSave.total, perRound: unlimitedSave.total, opening: unlimitedSave.total });
   } else if (routine) {
     const breakdown = routineBreakdown(routine, ctx.armorClass);
     const dice = diceAverage(routine.diceCount, routine.dieSides);
@@ -347,14 +349,16 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
           damage: `${r1(dice + routine.modifier)} per hit (${routine.diceCount}d${routine.dieSides}${modText}); a crit adds ${r1(dice)}`,
           times: `${routine.attacks} ${routine.attacks === 1 ? "attack" : "attacks"}`,
         };
-    sources.push({ label: routineLabel, economy: "action", calc, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
+    sources.push({ label: routineLabel, ref: attackRef, economy: "action", calc, detail, standard: attackDamage, perRound: attackDamage, opening: attackDamage });
   }
-  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", economy: "bonus", calc: { damage: `${Math.round(bonusDamage * 10) / 10} expected, hits and saves included`, times: "one bonus action every round" }, detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
+  const bonusName = bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : bonusAttackRanked[0]?.trait.name;
+  if (bonusDamage > 0) sources.push({ label: bonusSave && bonusSave.total > bonusAttack ? bonusSave.name : "Bonus action attack", ref: bonusName ? { kind: "trait", name: bonusName } : undefined, economy: "bonus", calc: { damage: `${Math.round(bonusDamage * 10) / 10} expected, hits and saves included`, times: "one bonus action every round" }, detail: "Its best bonus-action option, every round (the bonus action is separate from the action)", standard: bonusDamage, perRound: bonusDamage, opening: bonusDamage });
   if (limitedSave) {
     const gain = Math.max(0, limitedSave.total - standardBase);
     if (gain > 0) {
       sources.push({
         label: limitedSave.name,
+        ref: { kind: "trait", name: limitedSave.name },
         economy: "action",
         calc: { ...limitedSave.calc, times: `round 1, then ${Math.round(limitedSave.perRoundChance * 100)}% of the later rounds (recharge) — ${limitedSave.calc.times}` },
         note: "Replaces the basic attack, so the row shows only the gain over it.",
@@ -367,10 +371,10 @@ export function creatureDamage(creature: Creature, ctx: DamageContext, options: 
   }
   if (legendary > 0) {
     const spent = legendaryPlan.used.map((u) => `${u.name} ×${u.times}`).join(", ");
-    sources.push({ label: "Legendary actions", economy: "legendary", calc: { damage: spent, times: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, between other creatures' turns` }, detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
+    sources.push({ label: "Legendary actions", ref: legendaryTrait ? { kind: "trait", name: legendaryTrait.name } : undefined, economy: "legendary", calc: { damage: spent, times: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, between other creatures' turns` }, detail: `${legendaryActions} legendary ${legendaryActions === 1 ? "action" : "actions"} per round, used between other creatures' turns: ${spent}`, standard: 0, perRound: legendary, opening: legendary });
   }
   for (const reaction of reactionAttacks) {
-    sources.push({ label: `Reaction · ${reaction.name}`, economy: "reaction", calc: { damage: "not counted", times: "one reaction per round" }, note: "A reaction needs a trigger (an opportunity attack, being hit...).", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
+    sources.push({ label: `Reaction · ${reaction.name}`, ref: { kind: "trait", name: reaction.name }, economy: "reaction", calc: { damage: "not counted", times: "one reaction per round" }, note: "A reaction needs a trigger (an opportunity attack, being hit...).", detail: "A reaction needs a trigger (an opportunity attack, being hit...) and the creature gets one per round — not counted", standard: 0, perRound: 0, opening: 0 });
   }
   const sumOf = (f: "standard" | "perRound" | "opening") => sources.reduce((t, x) => t + x[f], 0);
   if (multiplier !== 1) {

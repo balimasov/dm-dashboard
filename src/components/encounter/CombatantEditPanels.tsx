@@ -63,7 +63,7 @@ export function AllyEditPanel({
         )}
       </div>
       <Gaps gaps={row.gaps} />
-      <DamageSources sources={row.sources} ledger={row.ledger} character={row.character} />
+      <DamageSources sources={row.sources} ledger={row.ledger} character={row.character} creature={row.creature} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack: AttackRoutineOverride | undefined) => onChange({ attack })} />
     </div>
   );
@@ -131,7 +131,7 @@ export function EnemyEditPanel({
       )}
       {row.crChanged && <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-sm text-amber-200">CR changed: this affects the XP budget only. The creature is not stronger.</p>}
       <Gaps gaps={row.gaps} />
-      <DamageSources sources={row.sources} count={row.count} />
+      <DamageSources sources={row.sources} count={row.count} creature={row.creature} />
       <DprBreakdown routine={row.routine} autoArmorClass={armorClass} override={setup.attack} onOverride={(attack) => onChange({ attack })} />
     </div>
   );

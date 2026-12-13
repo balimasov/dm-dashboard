@@ -1,9 +1,10 @@
-import { Character, RARITY_COLOR } from "@/lib/types";
+import { Character, Creature, RARITY_COLOR } from "@/lib/types";
 import { ActionKind, DamageCalc, DamageSource, TurnLedger } from "@/lib/encounter/damageContext";
 import { InfoTooltip } from "@/components/InfoTooltip";
 import { AttackHintPanel } from "@/components/ui/AttackDisplay";
 import { KnownSpellHintPanel } from "@/components/ui/SpellDisplay";
 import { FeatureHintPanel } from "@/components/ui/RecoveryBadge";
+import { CreatureAbilityHintPanel } from "@/components/CreatureAbilitiesPanel";
 import { MetaBadge } from "@/components/ui/MetaBadge";
 import { CHIP_TONE_CLASSES } from "@/components/ui/chipTones";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
@@ -32,8 +33,12 @@ function EconomyBadge({ economy }: { economy: ActionKind }) {
  * The row's name. When the row comes from a weapon, spell or feature on the character's sheet, the name opens the same hint panel the
  * sheet itself shows for it — so the rule text behind a number is one hover away, wherever the number appears.
  */
-function SourceName({ source, character }: { source: DamageSource; character?: Character }) {
+function SourceName({ source, character, creature }: { source: DamageSource; character?: Character; creature?: Creature }) {
   const ref = source.ref;
+  if (creature && ref?.kind === "trait") {
+    const trait = creature.traits.find((t) => t.name === ref.name);
+    if (trait) return <InfoTooltip panel={<CreatureAbilityHintPanel trait={trait} />}>{source.label}</InfoTooltip>;
+  }
   if (character && ref) {
     if (ref.kind === "weapon") {
       const attack = character.attacks.find((a) => a.name === ref.name);
@@ -50,9 +55,11 @@ function SourceName({ source, character }: { source: DamageSource; character?: C
 }
 
 /** Does this row get a hint panel from the sheet (so the catalog's own one-line hint is not shown twice)? */
-function hasSheetHint(source: DamageSource, character?: Character): boolean {
+function hasSheetHint(source: DamageSource, character?: Character, creature?: Creature): boolean {
   const ref = source.ref;
+  if (creature && ref?.kind === "trait") return creature.traits.some((t) => t.name === ref.name);
   if (!character || !ref) return false;
+  if (ref.kind === "trait") return false;
   if (ref.kind === "weapon") return character.attacks.some((a) => a.name === ref.name);
   if (ref.kind === "spell") return character.knownSpells.some((sp) => sp.name === ref.name);
   return character.features.some((f) => f.name === ref.name);
@@ -100,7 +107,7 @@ function TurnLedgerBlock({ ledger }: { ledger: TurnLedger[] }) {
  * rows add up exactly to the figures in the tables above, so any number can
  * be traced to the line that produced it.
  */
-export function DamageSources({ sources, count = 1, ledger, character }: { sources: DamageSource[]; count?: number; ledger?: TurnLedger[]; character?: Character }) {
+export function DamageSources({ sources, count = 1, ledger, character, creature }: { sources: DamageSource[]; count?: number; ledger?: TurnLedger[]; character?: Character; creature?: Creature }) {
   const total = (f: (typeof FIGURES)[number]) => sources.reduce((t, s) => t + s[f], 0);
   return (
     <div className={`${DIM_ROW_CARD_CLS} p-3`}>
@@ -132,15 +139,15 @@ export function DamageSources({ sources, count = 1, ledger, character }: { sourc
                 <tr key={source.label} className="border-t border-slate-800 align-top">
                   <td className="px-2 py-1.5 text-left">
                     <div className="font-semibold text-slate-100">
-                      <SourceName source={source} character={character} />
+                      <SourceName source={source} character={character} creature={creature} />
                       {source.economy && (
                         <span className="ml-2 inline-block align-middle">
                           <EconomyBadge economy={source.economy} />
                         </span>
                       )}
-                      {source.from && !hasSheetHint(source, character) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
+                      {source.from && !hasSheetHint(source, character, creature) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
                     </div>
-                    {source.hint && !hasSheetHint(source, character) && <div className="text-xs text-slate-400">{source.hint}</div>}
+                    {source.hint && !hasSheetHint(source, character, creature) && <div className="text-xs text-slate-400">{source.hint}</div>}
                     {source.calc ? <CalcLines calc={source.calc} /> : <div className={MUTED_LABEL_CLS}>{source.detail}</div>}
                     {source.note && <div className={`mt-0.5 ${MUTED_LABEL_CLS}`}>{source.note}</div>}
                   </td>

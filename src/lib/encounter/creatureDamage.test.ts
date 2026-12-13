@@ -248,3 +248,31 @@ describe("action economy", () => {
     expect(d.standard).toBeGreaterThan(base.standard);
   });
 });
+
+describe("each row points at the stat-block action it comes from, so the table can show that action's hint", () => {
+  const traitNames = (traits: Array<{ name: string }>) => new Set(traits.map((t) => t.name));
+
+  test("a single attack, a Multiattack, a save action, a bonus action and a reaction", () => {
+    const bite = makeTrait({ name: "Bite", attack: { attackType: "melee", attackBonus: 7, damage: [{ dice: "1d6 +2", damageType: "piercing" }] } });
+    const multi = makeTrait({ name: "Multiattack", description: "The beast makes three attacks: one with its Bite and two with its Claws." });
+    const breath = makeTrait({ name: "Fire Breath", description: "Each creature in the cone must make a DC 15 Dexterity saving throw, taking 28 (8d6) fire damage on a failure, or half as much on a success.", save: { ability: "dex", dc: 15 }, aoe: { shape: "cone", size: 30 }, recharge: "Recharge 5-6" });
+    const tail = makeTrait({ name: "Tail", group: "bonusAction", attack: { attackType: "melee", attackBonus: 6, damage: [{ dice: "1d8 +3", damageType: "bludgeoning" }] } });
+    const parry = makeTrait({ name: "Riposte", group: "reaction", attack: { attackType: "melee", attackBonus: 6, damage: [{ dice: "1d8 +3", damageType: "slashing" }] } });
+    const creature = makeCreature({ traits: [multi, bite, claw, breath, tail, parry] });
+    const d = creatureDamage(creature, ctx);
+    const names = traitNames(creature.traits);
+    for (const source of d.sources) {
+      if (!source.ref) continue;
+      expect(source.ref.kind).toBe("trait");
+      expect(names.has(source.ref.name), `${source.label} → ${source.ref.name}`).toBe(true);
+    }
+    expect(d.sources.find((s) => s.label.startsWith("Multiattack"))?.ref?.name).toBe("Multiattack");
+    expect(d.sources.find((s) => s.label === "Bonus action attack")?.ref?.name).toBe("Tail");
+    expect(d.sources.find((s) => s.label.startsWith("Reaction"))?.ref?.name).toBe("Riposte");
+  });
+
+  test("a creature with a single attack points at that attack", () => {
+    const d = creatureDamage(makeCreature({ traits: [claw] }), ctx);
+    expect(d.sources[0].ref).toEqual({ kind: "trait", name: "Claw" });
+  });
+});
