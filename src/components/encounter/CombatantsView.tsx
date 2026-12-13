@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Encounter, EncounterAllySetup, EncounterEnemySetup } from "@/lib/types";
 import { AllyKind, AllyRow, EncounterCalculation, EnemyRow } from "@/lib/encounter/calculate";
 import { Avatar } from "@/components/Avatar";
-import { InfoTooltip } from "@/components/InfoTooltip";
 import { checkboxCls, TextInput } from "@/components/ui/Field";
-import { HintPanel } from "@/components/ui/HintPanel";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { DIM_ROW_CARD_CLS } from "@/components/ui/containerStyles";
 import { CombatantInspector } from "./CombatantInspector";
@@ -19,7 +17,6 @@ interface Item {
   subtitle: string;
   avatarUrl?: string;
   included: boolean;
-  gaps: string[];
   hp: number;
   ac: number;
   /** Average damage per round of one creature. */
@@ -48,7 +45,6 @@ function itemsOf(calc: EncounterCalculation): Item[] {
     subtitle: a.kind === "character" ? a.subtitle : creatureSubtitle(a.cr, a.xp),
     avatarUrl: a.avatarUrl,
     included: a.included,
-    gaps: a.gaps,
     hp: a.hp,
     ac: a.ac,
     perRound: a.perRound,
@@ -61,7 +57,6 @@ function itemsOf(calc: EncounterCalculation): Item[] {
     subtitle: creatureSubtitle(e.cr, e.xpEach),
     avatarUrl: e.avatarUrl,
     included: e.included,
-    gaps: e.gaps,
     hp: e.hpEach,
     ac: e.ac,
     perRound: e.perRound,
@@ -77,15 +72,6 @@ function SelectAll({ checked, indeterminate, onChange, label }: { checked: boole
     if (ref.current) ref.current.indeterminate = indeterminate;
   }, [indeterminate]);
   return <input ref={ref} type="checkbox" className={checkboxCls} checked={checked} onChange={(e) => onChange(e.target.checked)} aria-label={label} />;
-}
-
-function PartialData({ gaps }: { gaps: string[] }) {
-  if (gaps.length === 0) return null;
-  return (
-    <InfoTooltip hoverOnly panel={<HintPanel title="Partial data" description={gaps.join(" · ")} />}>
-      <span className="ml-1.5 rounded border border-dashed border-amber-500/50 px-1 text-[10px] font-semibold text-amber-300">partial data</span>
-    </InfoTooltip>
-  );
 }
 
 /** A number over its tiny caption — the same four columns on every row. */
@@ -180,7 +166,6 @@ export function CombatantsView({
                   <div className={`min-w-0 ${item.included ? "" : "opacity-45"}`}>
                     <div className="truncate text-sm font-semibold text-slate-100" title={item.name}>
                       {item.name}
-                      <PartialData gaps={item.gaps} />
                     </div>
                     <div className="truncate text-xs text-slate-500">{item.subtitle}</div>
                   </div>

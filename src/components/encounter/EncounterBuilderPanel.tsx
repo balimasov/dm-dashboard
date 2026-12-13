@@ -189,7 +189,8 @@ export function EncounterBuilderPanel({
     setTimeout(() => document.getElementById(`enc-row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 0);
   }
 
-  const counted = calc ? `${calc.allies.filter((a) => a.kind === "character" && a.included).length} + ${calc.enemy.creatures}` : "";
+  // "Combatants 4 vs 5": counted players against counted enemies — which side is which reads from the words, not from a bare "4 + 5".
+  const counted = calc ? `${calc.allies.filter((a) => a.kind === "character" && a.included).length} vs ${calc.enemy.creatures}` : "";
   const sectionTabs: TabDef<Section>[] = [
     { key: "combatants", icon: "", text: `Combatants ${counted}` },
     { key: "overview", icon: "", text: "Overview" },

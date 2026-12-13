@@ -162,14 +162,10 @@ export function DamageSources({ sources, character, creature }: { sources: Damag
               {sources.map((source) => (
                 <tr key={source.label} className="border-t border-slate-800 align-top">
                   <td className="px-2 py-1.5 text-left">
-                    <div className="font-semibold text-slate-100">
+                    <div className="flex flex-wrap items-center gap-x-2 font-semibold text-slate-100">
                       <SourceName source={source} character={character} creature={creature} />
-                      {source.economy && (
-                        <span className="ml-2 inline-block align-middle">
-                          <EconomyBadge economy={source.economy} />
-                        </span>
-                      )}
-                      {source.from && !hasSheetHint(source, character, creature) && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
+                      {source.economy && <EconomyBadge economy={source.economy} />}
+                      {source.from && !hasSheetHint(source, character, creature) && <span className="text-[11px] font-normal text-slate-500">from {source.from}</span>}
                     </div>
                     {source.hint && !hasSheetHint(source, character, creature) && <div className="text-xs text-slate-400">{source.hint}</div>}
                     {source.terms && <CalcLines terms={source.terms} />}
