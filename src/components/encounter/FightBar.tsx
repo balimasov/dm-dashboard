@@ -7,7 +7,7 @@ import { checkboxCls } from "@/components/ui/Field";
 import { POPOVER_SHELL_CLS, TOGGLE_PILL_ACTIVE_CLS, TOGGLE_PILL_INACTIVE_CLS } from "@/components/ui/containerStyles";
 import { NumberStepper } from "@/components/ui/NumberStepper";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { RATING_TEXT_CLS } from "./DifficultyBlock";
+import { DifficultyMeter } from "./DifficultyMeter";
 import { num } from "./format";
 
 const RESOURCE_OPTIONS: Array<{ value: EncounterResourceMode; label: string }> = [
@@ -34,7 +34,8 @@ function Chip({ label, open, onClick }: { label: string; open: boolean; onClick:
 /**
  * The fight-wide settings (party resources, target rounds, whether NPCs and companions count towards the budget) as three pills, with
  * the live outcome beside them — so a change is felt in whichever section the DM is looking at, and the settings stay apart from both
- * the roster (Combatants) and the infographics (Overview). Everything changes the *draft* only.
+ * the roster (Combatants) and the infographics (Overview). The difficulty meter under them follows every change to the roster. Everything
+ * changes the *draft* only.
  */
 export function FightBar({ draft, calc, onPatch }: { draft: Encounter; calc: EncounterCalculation; onPatch: (changes: Partial<Encounter>) => void }) {
   const [open, setOpen] = useState<ChipKey | null>(null);
@@ -48,7 +49,7 @@ export function FightBar({ draft, calc, onPatch }: { draft: Encounter; calc: Enc
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
   const toggle = (key: ChipKey) => setOpen((o) => (o === key ? null : key));
-  const { official, duration, party, enemy } = calc;
+  const { duration, party, enemy } = calc;
 
   return (
     <div ref={ref} className="relative flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2">
@@ -58,15 +59,13 @@ export function FightBar({ draft, calc, onPatch }: { draft: Encounter; calc: Enc
       <Chip label={`NPCs in budget: ${draft.countAllies ? "on" : "off"}`} open={open === "allies"} onClick={() => toggle("allies")} />
       <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
         <span>
-          Difficulty <b className={RATING_TEXT_CLS[official.difficulty]}>{official.difficulty}</b>
-        </span>
-        <span>
           Duration <b className="tabular-nums text-slate-100">≈ {num(duration.estimatedRounds, 1)}</b> / {draft.targetRounds}
         </span>
         <span>
           Party / enemy damage <b className="tabular-nums text-emerald-400">{num(party.perRound)}</b> / <b className="tabular-nums text-red-400">{num(enemy.perRound)}</b>
         </span>
       </div>
+      <DifficultyMeter official={calc.official} />
       {open && (
         <div className={`absolute left-3 top-full z-20 mt-1 w-72 space-y-2 p-3 ${POPOVER_SHELL_CLS}`}>
           {open === "resources" && (
