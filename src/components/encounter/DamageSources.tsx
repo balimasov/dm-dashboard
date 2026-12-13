@@ -91,7 +91,7 @@ function Extra({ label, crit }: { label: string; crit?: boolean }) {
 function CalcLines({ terms }: { terms: DamageTerms }) {
   const timesExtras = timesChips(terms.times);
   return (
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-400">
       <span>{timesText(terms.times)}</span>
       {timesExtras.map((label) => (
         <Extra key={label} label={label} />
