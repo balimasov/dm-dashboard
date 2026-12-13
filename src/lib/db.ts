@@ -1,8 +1,9 @@
+import { findRule, rulesetOf } from "./encounter/combatRules";
 import "server-only";
 import path from "path";
 import fs from "fs";
 import Database from "better-sqlite3";
-import { AssistantChatMessage, AssistantQueryEntityKind, Campaign, CampaignSummary, Character, Creature, CreatureTrait, CustomConditionTemplate, HpHistoryEntry, ItemCategory, ItemRarity, JournalEntry, JournalEntryAudience, JournalSession, JournalSessionSummary, QuickLink, Encounter } from "./types";
+import { AssistantChatMessage, AssistantQueryEntityKind, Campaign, CampaignSummary, Character, Creature, CreatureTrait, CustomConditionTemplate, HpHistoryEntry, ItemCategory, ItemRarity, JournalEntry, JournalEntryAudience, JournalSession, JournalSessionSummary, QuickLink, Encounter, CombatRuleObservation, Feature } from "./types";
 import type { UserRole } from "./auth";
 import { extractDndBeyondCharacterId } from "./dndBeyondUrl";
 import { nullsToUndefined } from "./nullsToUndefined";
@@ -68,6 +69,14 @@ function openDb(): Database.Database {
       id TEXT PRIMARY KEY,
       campaign_id TEXT NOT NULL,
       position INTEGER NOT NULL,
+      data TEXT NOT NULL
+    )
+  `);
+  // Global (no campaign_id, nothing cascades): what a feature does is a fact about the rules, shared by every
+  // campaign — see `CombatRuleObservation`.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS combat_rules (
+      key TEXT PRIMARY KEY,
       data TEXT NOT NULL
     )
   `);
@@ -670,7 +679,45 @@ export function updateCharacter(id: string, updates: Partial<Character>): Charac
   if (!existing) return null;
   const updated: Character = { ...existing, ...updates, id: existing.id };
   getDb().prepare("UPDATE characters SET data = ? WHERE id = ?").run(JSON.stringify(updated), id);
+  // Features only arrive with a sync or an import, so that is when the combat-rules catalog learns what exists.
+  if (updates.features) observeFeatures(updated);
   return updated;
+}
+
+/**
+ * Records every feature of `character` the catalog has no rule for as an
+ * `unreviewed` observation, so the list of "things that might add damage"
+ * fills itself as characters are synced. A row is written once per distinct
+ * feature (`INSERT OR IGNORE`), so re-syncing is cheap and never duplicates.
+ */
+export function observeFeatures(character: Pick<Character, "ruleset" | "features">): void {
+  const ruleset = rulesetOf(character);
+  const insert = getDb().prepare("INSERT OR IGNORE INTO combat_rules (key, data) VALUES (?, ?)");
+  const now = new Date().toISOString();
+  const write = getDb().transaction((features: Feature[]) => {
+    for (const feature of features) {
+      if (findRule(feature.name, ruleset)) continue;
+      const key = `${ruleset}|${feature.name}|${feature.source}`;
+      const observation: CombatRuleObservation = {
+        key,
+        name: feature.name,
+        source: feature.source,
+        ruleset,
+        group: feature.group,
+        sample: feature.description?.slice(0, 300),
+        status: "unreviewed",
+        firstSeenAt: now,
+      };
+      insert.run(key, JSON.stringify(observation));
+    }
+  });
+  write(character.features);
+}
+
+/** Everything the calculator has seen but not yet described, oldest first. */
+export function listCombatRuleObservations(): CombatRuleObservation[] {
+  const rows = getDb().prepare("SELECT data FROM combat_rules").all() as Array<{ data: string }>;
+  return rows.map((row) => JSON.parse(row.data) as CombatRuleObservation).sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt));
 }
 
 export function removeCharacter(id: string): void {

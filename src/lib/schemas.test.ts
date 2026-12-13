@@ -591,6 +591,13 @@ describe("encounterCreateSchema", () => {
   });
 });
 
+describe("characterUpdateSchema — ruleset", () => {
+  it("keeps a synced ruleset instead of stripping it", () => {
+    expect(characterUpdateSchema.parse({ ruleset: "2024" })).toEqual({ ruleset: "2024" });
+    expect(characterUpdateSchema.safeParse({ ruleset: "5e" }).success).toBe(false);
+  });
+});
+
 describe("encounterUpdateSchema", () => {
   const enemy = { included: true, count: 2, hpPercent: 80, acDelta: 1, damageMultiplier: 1.5, crOverride: "3" };
 

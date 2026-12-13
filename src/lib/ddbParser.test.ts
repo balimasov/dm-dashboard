@@ -791,3 +791,22 @@ describe("regression baseline — every fixture parses without throwing and has 
     expect(Array.isArray(c.weaponProficiencies)).toBe(true);
   });
 });
+
+describe("ruleset — read from the sourcebook of the character's class", () => {
+  test("a 2024 Barbarian (class source 145) is 2024", () => {
+    expect(load("barbarian-path-of-the-wild-heart-20").ruleset).toBe("2024");
+  });
+
+  test("every fixture gets a ruleset or none at all, never a wrong value", () => {
+    for (const f of fs.readdirSync(FIXTURES_DIR).map((n) => n.replace(/\.json$/, ""))) {
+      const ruleset = load(f).ruleset;
+      expect([undefined, "2014", "2024"]).toContain(ruleset);
+    }
+  });
+
+  test("a sync keeps the ruleset it knew when the export names no source", () => {
+    const raw = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, "barbarian-path-of-the-wild-heart-20.json"), "utf8"));
+    for (const c of raw.data.classes) c.definition.sources = [];
+    expect(parseDdbCharacter(raw, { ...blank, ruleset: "2024" }).ruleset).toBe("2024");
+  });
+});

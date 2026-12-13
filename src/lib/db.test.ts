@@ -887,3 +887,35 @@ describe("encounters", () => {
     expect(db.listEncounters(campaign.id)).toHaveLength(1);
   });
 });
+
+describe("combat rules catalog — observations fill in at sync", () => {
+  const feature = (name: string, source = "Feat") => ({ id: `f-${name}`, name, source, group: "other" as const, originType: "feat" as const, description: `${name} text` });
+
+  it("records features the catalog has no rule for, once, when a character's features are saved", () => {
+    const character = db.addCharacterFromUrl("https://www.dndbeyond.com/characters/111", "campaign-rules");
+    db.updateCharacter(character.id, { ruleset: "2024", features: [feature("Frenzy"), feature("Brand New Feat"), feature("Another Feat")] });
+    db.updateCharacter(character.id, { features: [feature("Brand New Feat"), feature("Another Feat")] });
+
+    const names = db.listCombatRuleObservations().map((o) => o.name);
+    // Frenzy has a rule, so it is not an observation; the unknown ones are recorded exactly once each.
+    expect(names).not.toContain("Frenzy");
+    expect(names.filter((n) => n === "Brand New Feat")).toHaveLength(1);
+    expect(names).toContain("Another Feat");
+    expect(db.listCombatRuleObservations().find((o) => o.name === "Brand New Feat")).toMatchObject({ ruleset: "2024", status: "unreviewed", group: "other", source: "Feat" });
+  });
+
+  it("does nothing on updates that do not carry features", () => {
+    const before = db.listCombatRuleObservations().length;
+    const character = db.addCharacterFromUrl("https://www.dndbeyond.com/characters/222", "campaign-rules");
+    db.updateCharacter(character.id, { name: "Renamed" });
+    expect(db.listCombatRuleObservations()).toHaveLength(before);
+  });
+
+  it("is global: deleting a campaign leaves what was observed", () => {
+    const campaign = db.createCampaign({ name: "Rules cascade" });
+    const character = db.addCharacterFromUrl("https://www.dndbeyond.com/characters/333", campaign.id);
+    db.updateCharacter(character.id, { features: [feature("Survives Campaign Delete")] });
+    db.deleteCampaign(campaign.id);
+    expect(db.listCombatRuleObservations().map((o) => o.name)).toContain("Survives Campaign Delete");
+  });
+});

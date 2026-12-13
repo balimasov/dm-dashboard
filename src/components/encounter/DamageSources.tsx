@@ -46,7 +46,11 @@ export function DamageSources({ sources, count = 1 }: { sources: DamageSource[];
               {sources.map((source) => (
                 <tr key={source.label} className="border-t border-slate-800 align-top">
                   <td className="px-2 py-1.5 text-left">
-                    <div className="font-semibold text-slate-100">{source.label}</div>
+                    <div className="font-semibold text-slate-100">
+                      {source.label}
+                      {source.from && <span className="ml-2 text-[11px] font-normal text-slate-500">from {source.from}</span>}
+                    </div>
+                    {source.hint && <div className="text-xs text-slate-400">{source.hint}</div>}
                     <div className={MUTED_LABEL_CLS}>{source.detail}</div>
                   </td>
                   {FIGURES.map((f) => (

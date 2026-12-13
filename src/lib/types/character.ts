@@ -217,6 +217,9 @@ export interface CombatState {
   };
 }
 
+/** Which edition's rules a character plays by — D&D Beyond tells us at sync time (see `ddbParser/ruleset.ts`). */
+export type Ruleset = "2014" | "2024";
+
 export interface Character {
   id: string;
   /** Every character belongs to exactly one campaign — scopes the roster shown on that campaign's dashboard. */
@@ -226,6 +229,8 @@ export interface Character {
   race: string;
   className: string;
   subclass?: string;
+  /** Unknown (undefined) until the character is synced — `rulesetOf` in `encounter/combatRules.ts` then falls back to recognizing 2024-only features. */
+  ruleset?: Ruleset;
   level: number;
   role: string;
   heroicInspiration: boolean;

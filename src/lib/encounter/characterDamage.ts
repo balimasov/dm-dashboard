@@ -1,7 +1,8 @@
 import { AbilityScores, Attack, Character, EncounterAllySetup, EncounterResourceMode, KnownSpell } from "@/lib/types";
 import { AttackRoutine, applyRoutineOverride, damagePerHit, routineBreakdown, routineDamage } from "./attackRoutine";
 import { CombatantDamage, DamageContext, DamageSource, FORECAST_ROUNDS } from "./damageContext";
-import { diceAverage, parseDamage } from "./dice";
+import { diceAverage, expectedBestOfTwo, parseDamage } from "./dice";
+import { EffectContext, conditionHolds, isMeleeStrength, matchRules, quantityAverage, quantityText } from "./combatRules";
 
 type HitOrDc = { kind: "attack"; bonus: number } | { kind: "save"; dc: number; ability: keyof AbilityScores };
 
@@ -106,6 +107,8 @@ function eldritchBeams(level: number): number {
 
 interface CandidateRoutine {
   label: string;
+  /** The weapon the routine was built from (undefined for a cantrip). */
+  attack?: Attack;
   /** Expected damage per round. */
   expected: number;
   routine: AttackRoutine | null;
@@ -117,7 +120,7 @@ function candidateRoutines(c: Character, ctx: DamageContext, mode: EncounterReso
   const weapons = hasWeaponAttack.length > 0 ? hasWeaponAttack : c.attacks;
   for (const attack of weapons) {
     const routine = weaponRoutine(attack, c, mode);
-    if (routine) out.push({ label: attack.name, expected: routineDamage(routine, ctx.armorClass), routine });
+    if (routine) out.push({ label: attack.name, attack, expected: routineDamage(routine, ctx.armorClass), routine });
   }
   const agonizing = c.features.some((f) => /^Agonizing Blast/i.test(f.name));
   for (const spell of dedupe(c.knownSpells).filter((s) => s.level === 0)) {
@@ -163,7 +166,7 @@ interface ExtraSchedule {
  * level — upcasting is not modeled, except for Divine Smite, whose dice scale
  * with the slot by rule.
  */
-function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, hitChance: number, attacks: number): ExtraSchedule {
+function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourceMode, rounds: number, standard: number, repeatable: number, hitChance: number, attacks: number): ExtraSchedule {
   const slots = slotPool(c, mode).sort((a, b) => b - a);
   const spells = dedupe(c.knownSpells).filter((s) => s.level >= 1 && spellDice(s) && (s.name === "Magic Missile" || parseHitOrDc(s.hitOrDc)));
   const hasSmite = c.knownSpells.some((s) => s.name === "Divine Smite");
@@ -203,16 +206,17 @@ function scheduleExtras(c: Character, ctx: DamageContext, mode: EncounterResourc
   if (c.features.some((f) => /^Action Surge/i.test(f.name))) {
     const uses = limitedUses(c, /^Action Surge/i, mode) ?? 1;
     if (uses > 0) {
-      extra[0] += standard;
-      picks.push({ round: 0, label: "Action Surge", gain: standard });
+      // A second Attack action repeats the attacks, not the once-per-turn riders.
+      extra[0] += repeatable;
+      picks.push({ round: 0, label: "Action Surge", gain: repeatable });
     }
   }
   return { perRound: extra, picks };
 }
 
 /** Damage in each of the next `FORECAST_ROUNDS` rounds: the standard routine plus that round's best resource spend. */
-function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, hitChance: number, attacks: number): { values: number[]; picks: ExtraSchedule["picks"] } {
-  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, hitChance, attacks);
+function schedule(c: Character, ctx: DamageContext, mode: EncounterResourceMode, standard: number, repeatable: number, hitChance: number, attacks: number): { values: number[]; picks: ExtraSchedule["picks"] } {
+  const { perRound, picks } = scheduleExtras(c, ctx, mode, FORECAST_ROUNDS, standard, repeatable, hitChance, attacks);
   return { values: perRound.map((extra) => standard + extra), picks };
 }
 
@@ -260,19 +264,62 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
     gaps.push("Spell damage data missing — re-sync the character to count spells");
   }
 
+  // Features the catalog describes (Reckless Attack's advantage, Frenzy, Heavy Weapon Mastery...) — see `combatRules.ts`.
+  const rules = matchRules(c);
+  const hasAdvantageRule = rules.some(({ rule }) => rule.status === "modeled" && rule.effect.kind === "advantage");
+  if (routine && best?.attack && hasAdvantageRule && isMeleeStrength(best.attack, c)) {
+    routine = { ...routine, advantage: routine.advantage === "disadvantage" ? "normal" : "advantage" };
+    attackDamage = routineDamage(routine, ctx.armorClass);
+  }
+
   if (routine && setup?.attack) {
     routine = applyRoutineOverride(routine, setup.attack);
     attackDamage = routineDamage(routine, ctx.armorClass);
   }
 
   const breakdown = routine ? routineBreakdown(routine, ctx.armorClass) : null;
-  const standard = attackDamage + (breakdown ? sneakAttackAverage(c) * (1 - (1 - breakdown.hitChance) ** routine!.attacks) : 0);
+
+  // Riders from the catalog: what each feature adds, forecast from hit and crit chances alone.
+  const effectCtx: EffectContext = { character: c, attack: best?.attack ?? null, rageBonus: rageBonus(c, mode), reckless: hasAdvantageRule && routine?.advantage === "advantage" };
+  const riders: DamageSource[] = [];
+  if (routine && breakdown) {
+    const pHit = 1 - (1 - breakdown.hitChance) ** routine.attacks;
+    const pCrit = 1 - (1 - breakdown.critChance) ** routine.attacks;
+    const pct = (p: number) => `${Math.round(p * 100)}%`;
+    for (const { feature, rule } of rules) {
+      if (rule.status !== "modeled") continue;
+      const effect = rule.effect;
+      let value = 0;
+      let detail = "";
+      if (effect.kind === "damageOncePerTurn" && conditionHolds(effect.when, effectCtx)) {
+        value = quantityAverage(effect.amount, effectCtx) * pHit;
+        detail = `${quantityText(effect.amount, effectCtx)} once per turn × ${pct(pHit)} that an attack hits`;
+      } else if (effect.kind === "damagePerHit" && conditionHolds(effect.when, effectCtx)) {
+        value = quantityAverage(effect.amount, effectCtx) * routine.attacks * breakdown.hitChance;
+        detail = `${quantityText(effect.amount, effectCtx)} on every hit × ${routine.attacks} attacks × ${pct(breakdown.hitChance)} to hit`;
+      } else if (effect.kind === "rerollWeaponDice" && best?.attack && routine.diceCount > 0) {
+        const gain = expectedBestOfTwo(routine.diceCount, routine.dieSides) - diceAverage(routine.diceCount, routine.dieSides);
+        value = gain * pHit;
+        detail = `the better of two ${routine.diceCount}d${routine.dieSides} rolls (+${Math.round(gain * 10) / 10}) once per turn × ${pct(pHit)} that an attack hits`;
+      } else if (effect.kind === "bonusAttackOnCrit" && conditionHolds(effect.when, effectCtx)) {
+        value = pCrit * routineDamage({ ...routine, attacks: 1 }, ctx.armorClass);
+        detail = `a bonus attack when one of ${routine.attacks} attacks crits (${pct(pCrit)}); a kill would also trigger it, but kills are not forecast`;
+      }
+      if (value > 0) riders.push({ label: feature.name, detail, hint: rule.hint, from: feature.source, standard: value, perRound: value, opening: value });
+    }
+  }
+  const ridersTotal = riders.reduce((t, x) => t + x.standard, 0);
+  const standard = attackDamage + (breakdown ? sneakAttackAverage(c) * (1 - (1 - breakdown.hitChance) ** routine!.attacks) : 0) + ridersTotal;
+
+  // Features that depend on where the enemies stand are never counted — say so rather than hide it.
+  const positional = rules.filter(({ rule }) => rule.status === "positional");
+  if (positional.length > 0) gaps.push(`Not counted — depends on enemy positions: ${positional.map(({ feature }) => feature.name).join(", ")}`);
   const hitChance = breakdown?.hitChance ?? 0.6;
   const attacks = routine?.attacks ?? 1;
 
-  const current = schedule(c, ctx, mode, standard, hitChance, attacks);
+  const current = schedule(c, ctx, mode, standard, attackDamage, hitChance, attacks);
   let currentSchedule = current.values;
-  const fullSchedule = schedule(c, ctx, "rested", standard, hitChance, attacks).values;
+  const fullSchedule = schedule(c, ctx, "rested", standard, attackDamage, hitChance, attacks).values;
 
   let opening = currentSchedule[0];
   let perRound = mean(currentSchedule.slice(0, len));
@@ -343,10 +390,11 @@ export function characterDamage(c: Character, ctx: DamageContext, mode: Encounte
       perRound: attackDamage,
       opening: attackDamage,
     });
-    const sneak = standard - attackDamage;
+    const sneak = standard - attackDamage - ridersTotal;
     if (sneak > 1e-9) {
       sources.push({ label: "Sneak Attack", detail: `${Math.ceil(c.level / 2)}d6 once per turn, when at least one attack hits`, standard: sneak, perRound: sneak, opening: sneak });
     }
+    sources.push(...riders);
   }
   const byLabel = new Map<string, { rounds: number; total: number; first: number }>();
   for (const pick of current.picks) {

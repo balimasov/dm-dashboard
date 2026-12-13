@@ -197,12 +197,29 @@ describe("resourcePercent", () => {
 });
 
 describe("demo characters (the parsed layer the app really holds)", () => {
-  test("Ragnar's greataxe routine picks up Extra Attack and Rage", () => {
+  test("Ragnar's turn is built from his features: Extra Attack, Rage, Reckless, Frenzy, Great Weapon Master, Savage Attacker, Hew", () => {
     const ragnar = demoCharacters.find((c) => c.name.startsWith("Ragnar"))!;
-    const d = characterDamage(ragnar, NEUTRAL_CONTEXT, "rested", 3);
+    const d = characterDamage(ragnar, { armorClass: 15, saveBonus: () => 2, areaTargets: 1 }, "rested", 3);
     expect(d.routine?.attacks).toBe(2);
-    expect(d.standard).toBeGreaterThan(10);
-    expect(d.standard).toBeLessThan(30);
+    expect(d.routine?.advantage).toBe("advantage");
+    const byLabel = Object.fromEntries(d.sources.map((s) => [s.label, s.standard]));
+    // 2 attacks with advantage vs AC 15 at +7, 1d12+6 per hit (Rage included).
+    expect(byLabel["Greataxe ×2"]).toBeCloseTo(23.2, 0);
+    expect(byLabel["Frenzy"]).toBeCloseTo(6.9, 0); // 2d6 × 98.5% that an attack hits
+    expect(byLabel["Heavy Weapon Mastery"]).toBeCloseTo(2.95, 1); // +3 (proficiency) × 98.5%
+    expect(byLabel["Savage Attacker"]).toBeCloseTo(1.96, 1);
+    expect(byLabel["Hew"]).toBeGreaterThan(1.5);
+    expect(d.standard).toBeGreaterThan(34);
+    expect(d.standard).toBeLessThan(40);
+    expect(d.sources.reduce((t, x) => t + x.standard, 0)).toBeCloseTo(d.standard, 5);
+    expect(d.gaps.join(" ")).toMatch(/Cleave/);
+  });
+
+  test("a manual Normal advantage override undoes Reckless Attack's advantage and the Frenzy that needs it", () => {
+    const ragnar = demoCharacters.find((c) => c.name.startsWith("Ragnar"))!;
+    const d = characterDamage(ragnar, { armorClass: 15, saveBonus: () => 2, areaTargets: 1 }, "rested", 3, { included: true, attack: { advantage: "normal" } });
+    expect(d.routine?.advantage).toBe("normal");
+    expect(d.sources.some((s) => s.label === "Frenzy")).toBe(false);
   });
 
   test("every demo character yields finite, non-negative figures", () => {

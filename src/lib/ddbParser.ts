@@ -1,3 +1,4 @@
+import { computeRuleset } from "./ddbParser/ruleset";
 import { Character } from "./types";
 import { abilityModifier, collectModifiers } from "./ddbParser/shared";
 import { RawDdbResponse } from "./ddbParser/rawTypes";
@@ -66,6 +67,7 @@ export function parseDdbCharacter(rawResponse: RawDdbResponse, existing: Charact
   const conMod = abilityModifier(abilities.con);
   const intMod = abilityModifier(abilities.int);
   const { level, className, subclass } = computeClassSummary(data);
+  const ruleset = computeRuleset(data);
   const profBonus = proficiencyBonus(level);
   const extraSavingThrowBonus = computeSavingThrowBonus(mods, abilities);
   const { hp, maxHp, tempHp } = computeHp(data, mods, conMod, level);
@@ -83,6 +85,7 @@ export function parseDdbCharacter(rawResponse: RawDdbResponse, existing: Charact
     race: data.race?.fullName || existing.race,
     className: className || existing.className,
     subclass,
+    ruleset: ruleset ?? existing.ruleset,
     level: level || existing.level,
     heroicInspiration: Boolean(data.inspiration),
     initiative: computeInitiative(dexMod, profBonus, mods),

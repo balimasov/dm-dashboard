@@ -33,6 +33,10 @@ export interface DamageSource {
   label: string;
   /** One plain sentence on how the figure was reached. */
   detail: string;
+  /** For a source that comes from a feature of the catalog: what the feature does, in the player's words. */
+  hint?: string;
+  /** For a source that comes from a feature: where the character has it from (a class, a subclass, a feat). */
+  from?: string;
   /** Contribution to `standard` (Dmg · basic). */
   standard: number;
   /** Contribution to `perRound` (Dmg · avg round). */

@@ -54,3 +54,35 @@ export function parseDamage(text: string | undefined | null): ParsedDamage | nul
 export function averageDamage(parsed: ParsedDamage): number {
   return diceAverage(parsed.diceCount, parsed.dieSides) + parsed.modifier;
 }
+
+/** Distribution of the sum of `count` dice with `sides` sides: index = total, value = probability. */
+function sumDistribution(count: number, sides: number): number[] {
+  let dist = [1];
+  for (let i = 0; i < count; i++) {
+    const next = new Array(dist.length + sides).fill(0);
+    dist.forEach((p, total) => {
+      if (p === 0) return;
+      for (let face = 1; face <= sides; face++) next[total + face] += p / sides;
+    });
+    dist = next;
+  }
+  return dist;
+}
+
+/**
+ * Expected value of the better of two independent rolls of `count`d`sides`
+ * (Savage Attacker, "roll the damage dice twice and use either roll"). The
+ * gain over a single roll is what the feature is worth.
+ */
+export function expectedBestOfTwo(count: number, sides: number): number {
+  if (count <= 0 || sides <= 0) return 0;
+  const dist = sumDistribution(count, sides);
+  let cumulative = 0;
+  let expected = 0;
+  dist.forEach((p, total) => {
+    const before = cumulative;
+    cumulative += p;
+    expected += total * (cumulative ** 2 - before ** 2);
+  });
+  return expected;
+}

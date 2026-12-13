@@ -290,6 +290,7 @@ export const characterUpdateSchema = z
     race: z.string(),
     className: z.string(),
     subclass: z.string().optional(),
+    ruleset: z.enum(["2014", "2024"]).optional(),
     level: z.number(),
     role: z.string(),
     heroicInspiration: z.boolean(),
